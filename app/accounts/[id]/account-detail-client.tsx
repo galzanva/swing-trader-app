@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import DateRangeFilter, { DateRange, getDefaultAllTimeRange } from '@/app/components/date-range-filter';
@@ -43,7 +43,8 @@ export default function AccountDetailClient({
   const [range, setRange] = useState<DateRange | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(localToday);
+  const dateTouched = useRef(false);
   const [notes, setNotes] = useState('');
   const [outcome, setOutcome] = useState<'passed' | 'failed' | 'ongoing'>('ongoing');
   const [passedOn, setPassedOn] = useState('');
@@ -56,6 +57,7 @@ export default function AccountDetailClient({
         const tz = d.timezone || 'America/New_York';
         setTimezone(tz);
         setRange(getDefaultAllTimeRange(tz));
+        setDate((current) => (dateTouched.current ? current : todayInTz(tz)));
       })
       .catch(() => setRange(getDefaultAllTimeRange('America/New_York')));
   }, []);
@@ -165,7 +167,10 @@ export default function AccountDetailClient({
 
   const submitLog = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firmSlug) return;
+    if (!firmSlug) {
+      alert('This account is not tied to a prop firm, so the entry cannot be logged.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch('/api/prop-ledger', {
@@ -187,7 +192,15 @@ export default function AccountDetailClient({
         return;
       }
       closeLog();
-      if (range) void load(range);
+      if (range && (date < range.from || date > range.to)) {
+        setRange({
+          from: date < range.from ? date : range.from,
+          to: date > range.to ? date : range.to,
+          label: range.label,
+        });
+      } else if (range) {
+        void load(range);
+      }
     } catch {
       alert('Network error');
     } finally {
@@ -281,7 +294,7 @@ export default function AccountDetailClient({
               </label>
               <label className="text-sm text-text-secondary">
                 Date
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className={inputClass} />
+                <input type="date" value={date} onChange={(e) => { dateTouched.current = true; setDate(e.target.value); }} required className={inputClass} />
               </label>
               {kind === 'eval' && (
                 <label className="text-sm text-text-secondary">
@@ -425,6 +438,20 @@ function LogRow({
       </td>
     </tr>
   );
+}
+
+function localToday() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function todayInTz(tz: string) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
 }
 
 function storedOutcome(value: string | null): 'passed' | 'failed' | 'ongoing' {
