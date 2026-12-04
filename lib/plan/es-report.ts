@@ -188,7 +188,7 @@ async function esStructure(userId: string) {
   const candles = Array.isArray(history.body?.candles) ? history.body.candles : [];
   if (history.status !== 200 || candles.length === 0) return missing;
   const now = nyParts(Date.now());
-  const rthDates = [...new Set(candles.map((candle: any) => nyParts(Number(candle.datetime)).date))]
+  const rthDates = ([...new Set(candles.map((candle: any) => nyParts(Number(candle.datetime)).date))] as string[])
     .filter((date) => candles.some((candle: any) => {
       const when = nyParts(Number(candle.datetime));
       return when.date === date && when.minutes >= 9 * 60 + 30 && when.minutes < 16 * 60;

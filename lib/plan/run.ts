@@ -169,7 +169,7 @@ async function saveEsGex(userId: string): Promise<PlanView> {
       regime: report.regime,
       band: 25,
       zone: 3,
-      report,
+      report: JSON.parse(JSON.stringify(report)),
       levels: {
         create: report.levels.map((level) => ({
           indexStrike: level.strike,

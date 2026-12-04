@@ -209,9 +209,8 @@ function PlanResult({
   const magnet = Number.isFinite(price) ? nearest('magnet') : undefined;
   const bump = Number.isFinite(price) ? nearest('speed_bump') : undefined;
 
-  const stored = plan.report && Array.isArray((plan.report as EsGexReport).expiries)
-    ? plan.report as EsGexReport
-    : null;
+  const report = plan.report as unknown as EsGexReport | null;
+  const stored = report && Array.isArray(report.expiries) ? report : null;
   const shown = stored
     ? applyLast(stored, Number.isFinite(price) ? price : plan.referencePrice)
     : null;
@@ -219,9 +218,8 @@ function PlanResult({
   const copy = async () => {
     let body: string;
     if (shown) {
-      const data = { ...shown };
-      delete data.text;
-      body = `${shown.text}\n\n${JSON.stringify(data, null, 2)}`;
+      const { text, ...data } = shown;
+      body = `${text}\n\n${JSON.stringify(data, null, 2)}`;
     } else {
       body = gexPayload(plan, price).text;
     }
