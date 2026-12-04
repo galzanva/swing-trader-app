@@ -396,10 +396,12 @@ function Ladder({
     return <p className="text-sm text-text-secondary py-8 text-center">No material strikes cleared 0.50 Bn.</p>;
   }
 
+  const cols = 'grid grid-cols-[7.75rem_minmax(8rem,1fr)_6rem_minmax(16rem,auto)] gap-x-5 items-center px-4';
+
   return (
     <div className="overflow-x-auto rounded-xl border border-border">
-      <div className="min-w-[560px]">
-      <div className="grid grid-cols-[92px_minmax(0,1fr)_76px_118px] gap-2 px-3 py-2 text-2xs uppercase tracking-wide text-text-muted bg-surface-2">
+      <div className="min-w-[760px]">
+      <div className={`${cols} py-2.5 text-2xs uppercase tracking-wide text-text-muted bg-surface-2`}>
         <span>Price</span>
         <span>Net gamma</span>
         <span className="text-right">From last</span>
@@ -409,21 +411,21 @@ function Ladder({
         const distance = Number.isFinite(price) ? row.price - price : null;
         if (row.kind === 'here') {
           return (
-            <div key={row.id} className="grid grid-cols-[92px_minmax(0,1fr)_76px_118px] gap-2 items-center px-3 py-2.5 bg-text-primary text-bg">
-              <span className="font-semibold tabular-nums">{money(row.price)}</span>
+            <div key={row.id} className={`${cols} py-3 bg-text-primary text-bg`}>
+              <span className="font-semibold tabular-nums whitespace-nowrap">{money(row.price)}</span>
               <span className="text-xs uppercase tracking-wide">Last price</span>
-              <span className="text-right text-xs tabular-nums">0.00</span>
-              <span className="text-right text-xs font-semibold">Here</span>
+              <span className="text-right text-xs tabular-nums whitespace-nowrap">0.00</span>
+              <span className="justify-self-end text-xs font-semibold whitespace-nowrap">Here</span>
             </div>
           );
         }
         if (row.kind === 'flip') {
           return (
-            <div key={row.id} className="grid grid-cols-[92px_minmax(0,1fr)_76px_118px] gap-2 items-center px-3 py-2.5 border-y border-dashed border-text-muted/50 bg-surface-2/70">
-              <span className="font-medium tabular-nums text-text-primary">{money(row.price)}</span>
-              <span className="text-xs text-text-secondary">Zero gamma. A cross here changes the regime.</span>
-              <span className="text-right text-xs tabular-nums text-text-secondary">{distance == null ? '—' : signedPoints(distance)}</span>
-              <span className="text-right text-xs font-semibold uppercase tracking-wide text-text-primary">Flip</span>
+            <div key={row.id} className={`${cols} py-3 border-y border-dashed border-text-muted/50 bg-surface-2/70`}>
+              <span className="font-medium tabular-nums text-text-primary whitespace-nowrap">{money(row.price)}</span>
+              <span className="text-xs text-text-secondary pr-2">Zero gamma. A cross here changes the regime.</span>
+              <span className="text-right text-xs tabular-nums text-text-secondary whitespace-nowrap">{distance == null ? '—' : signedPoints(distance)}</span>
+              <span className="justify-self-end text-xs font-semibold uppercase tracking-wide text-text-primary whitespace-nowrap">Flip</span>
             </div>
           );
         }
@@ -433,25 +435,25 @@ function Ladder({
         return (
           <div
             key={row.id}
-            className={`grid grid-cols-[92px_minmax(0,1fr)_76px_118px] gap-2 items-center px-3 py-2.5 border-t border-border ${magnet ? 'bg-loss/10' : 'bg-blue-500/10'} ${onFlip ? 'border-y border-dashed border-text-muted/50' : ''}`}
+            className={`${cols} py-3 border-t border-border ${magnet ? 'bg-loss/10' : 'bg-blue-500/10'} ${onFlip ? 'border-y border-dashed border-text-muted/50' : ''}`}
           >
-            <span className="font-semibold tabular-nums text-text-primary">
+            <span className="font-semibold tabular-nums text-text-primary whitespace-nowrap">
               {money(row.price)}
-              {row.level.strike != null && <span className="block text-2xs font-normal text-text-muted">{row.level.book} {row.level.strike.toFixed(2)}</span>}
+              {row.level.strike != null && <span className="block mt-0.5 text-2xs font-normal text-text-muted">{row.level.book} {row.level.strike.toFixed(2)}</span>}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 pr-2">
               <div className="h-2 rounded-full bg-surface-1 overflow-hidden">
                 <div className={`h-full rounded-full ${magnet ? 'bg-loss' : 'bg-blue-500'}`} style={{ width: `${width}%` }} />
               </div>
-              <div className={`mt-1 text-xs tabular-nums ${magnet ? 'text-loss' : 'text-blue-700 dark:text-blue-300'}`}>
+              <div className={`mt-1 text-xs tabular-nums whitespace-nowrap ${magnet ? 'text-loss' : 'text-blue-700 dark:text-blue-300'}`}>
                 {row.level.netBn > 0 ? '+' : ''}{row.level.netBn.toFixed(2)} Bn
               </div>
             </div>
-            <span className="text-right text-xs tabular-nums text-text-secondary">{distance == null ? '—' : signedPoints(distance)}</span>
-            <span className="flex justify-end items-center gap-1">
-              {row.sand && <span className="text-2xs uppercase tracking-wide text-text-primary">Sand</span>}
-              {row.level.material && <span className="text-2xs uppercase tracking-wide text-text-primary">Material</span>}
-              <span className={`px-2 py-0.5 rounded-full text-2xs font-semibold uppercase tracking-wide ${magnet ? 'bg-loss/15 text-loss' : 'bg-blue-500/15 text-blue-700 dark:text-blue-300'}`}>
+            <span className="text-right text-xs tabular-nums text-text-secondary whitespace-nowrap">{distance == null ? '—' : signedPoints(distance)}</span>
+            <span className="flex flex-wrap justify-end items-center gap-2">
+              {row.sand && <span className="px-2 py-0.5 rounded-full bg-surface-1 text-2xs uppercase tracking-wide text-text-primary whitespace-nowrap">Sand</span>}
+              {row.level.material && <span className="px-2 py-0.5 rounded-full bg-surface-1 text-2xs uppercase tracking-wide text-text-primary whitespace-nowrap">Material</span>}
+              <span className={`px-2 py-0.5 rounded-full text-2xs font-semibold uppercase tracking-wide whitespace-nowrap ${magnet ? 'bg-loss/15 text-loss' : 'bg-blue-500/15 text-blue-700 dark:text-blue-300'}`}>
                 {magnet ? 'Magnet' : 'Speed bump'}
               </span>
             </span>
