@@ -24,6 +24,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# local Schwab callback certificate
+.schwab-local/
+
 # local env files
 .env
 .env*.local

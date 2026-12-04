@@ -1,0 +1,31 @@
+'use server';
+
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
+import { PlanSourceError } from '@/lib/plan/errors';
+import { latestPlan, runPlan } from '@/lib/plan/run';
+import { schwabConnected } from '@/lib/schwab/oauth';
+import { PlanTicker, PlanView } from '@/lib/plan/types';
+
+async function userId(): Promise<string> {
+  const session = await getServerSession(authOptions);
+  if (!session?.user?.id) throw new PlanSourceError('Sign in required.');
+  return session.user.id;
+}
+
+export async function loadPlan(ticker: PlanTicker): Promise<PlanView | null> {
+  return latestPlan(await userId(), ticker);
+}
+
+export async function schwabStatus(): Promise<{ connected: boolean }> {
+  return { connected: await schwabConnected(await userId()) };
+}
+
+export async function analyzePlan(ticker: PlanTicker): Promise<{ ok: true; plan: PlanView } | { ok: false; error: string }> {
+  try {
+    return { ok: true, plan: await runPlan(await userId(), ticker) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not run the plan.';
+    return { ok: false, error: message };
+  }
+}

@@ -36,6 +36,9 @@ model User {
   brokerAccounts BrokerAccount[]
   propLedger     PropLedgerEntry[]
   webullConnection WebullConnection?
+  schwabConnection SchwabConnection?
+  gammaSnapshots GammaSnapshot[]
+  dayPlans       DayPlan[]
   
   @@index([email])
 }
@@ -244,6 +247,9 @@ model TradeJournal {
   strategyRef    Strategy?    @relation(fields: [strategyId], references: [id], onDelete: SetNull)
   strategyLinks  TradeStrategy[]
   screenshots    TradeScreenshot[]
+  dayPlan        DayPlan? @relation(fields: [dayPlanId], references: [id], onDelete: SetNull)
+
+  dayPlanId      String?
   
   @@unique([userId, externalOrderId])
   @@index([userId])
@@ -257,6 +263,7 @@ model TradeJournal {
   @@index([broker])
   @@index([analysisReportId])
   @@index([exitReason])
+  @@index([dayPlanId])
 }
 
 // Broker/trading accounts for per-account P/L tracking
@@ -450,6 +457,20 @@ model WebullConnection {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
+model SchwabConnection {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  accessToken      String   @db.Text
+  refreshToken     String   @db.Text
+  accessExpiresAt  DateTime
+  refreshExpiresAt DateTime
+  scope            String?  @db.VarChar(300)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
 model JournalAnalysis {
   id              String   @id @default(cuid())
   userId          String
@@ -468,4 +489,71 @@ model JournalAnalysis {
   @@index([userId])
   @@index([userId, createdAt])
   @@index([userId, typeFilter])
+}
+
+// One options-chain read used to build a day plan. Levels are the material strikes only.
+model GammaSnapshot {
+  id              String   @id @default(cuid())
+  userId          String
+  ticker          String   @db.VarChar(10)  // ES | NQ | SPY | QQQ
+  underlying      String   @db.VarChar(10)  // SPX | NDX
+  provider        String   @db.VarChar(20)
+  contract        String?  @db.VarChar(20)
+  indexSpot       Float
+  indexPriorClose Float
+  priorSettle     Float
+  referencePrice  Float
+  scaleMode       String   @db.VarChar(8)   // add | ratio
+  scaleValue      Float                     // futures basis, or ETF/index ratio
+  vix             Float?
+  flip            Float?
+  lineInTheSand   Float?
+  regime          String   @db.VarChar(12)
+  band            Float
+  zone            Float
+  asOf            DateTime?
+  report          Json?
+  createdAt       DateTime @default(now())
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  levels  GammaLevel[]
+  dayPlan DayPlan?
+
+  @@index([userId, createdAt])
+  @@index([userId, ticker, createdAt])
+}
+
+model GammaLevel {
+  id          String @id @default(cuid())
+  snapshotId  String
+  indexStrike Float
+  price       Float
+  netGamma    Float                    // dollar gamma, call minus put
+  kind        String @db.VarChar(12)   // speed_bump | magnet
+
+  snapshot GammaSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@index([snapshotId])
+}
+
+// The rules output for one run. A trade can later point at the plan in force at entry.
+model DayPlan {
+  id            String   @id @default(cuid())
+  userId        String
+  snapshotId    String   @unique
+  ticker        String   @db.VarChar(10)
+  regime        String   @db.VarChar(12)
+  flip          Float?
+  lineInTheSand Float?
+  price         Float
+  vix           Float?
+  rules         Json
+  createdAt     DateTime @default(now())
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  snapshot GammaSnapshot  @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  trades   TradeJournal[]
+
+  @@index([userId, createdAt])
+  @@index([userId, ticker, createdAt])
 }
