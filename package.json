@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "schwab-callback": "node scripts/schwab-callback-proxy.mjs",
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "next lint",
@@ -11,6 +12,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
+    "gex": "npx tsx scripts/es-gex.ts",
     "create-user": "ts-node --project tsconfig.node.json scripts/create-user.ts",
     "create-user:quick": "ts-node --project tsconfig.node.json scripts/create-user-simple.ts",
     "migrate:screenshots": "ts-node --project tsconfig.node.json scripts/migrate-screenshots-to-blob.ts"

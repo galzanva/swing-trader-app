@@ -181,7 +181,7 @@ const mainNav: NavItem[] = [
   { href: '/journal/analyses',    label: 'AI Analyses',        icon: <IconAI /> },
   { href: '/ticker-history',      label: 'Ticker History',     icon: <IconTicker /> },
   { href: '/reports',             label: 'Saved Reports',      icon: <IconReport /> },
-  { href: '/alpaca-scanner',      label: 'Live Scanner',       icon: <IconScanner /> },
+  { href: '/gex',                 label: 'GEX',                icon: <IconScanner /> },
   { href: '/trade-calculator',    label: 'Trade Calculator',   icon: <IconCalculator /> },
 ];
 
