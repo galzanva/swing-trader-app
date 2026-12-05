@@ -291,22 +291,38 @@ function timeDate(value: unknown): string | null {
   return nyParts(ms).date;
 }
 
+function rolledClose(quote: any, session: string, liveField: 'last' | 'regular'): { price: number; source: string; date: string } | null {
+  const tradeDate = timeDate(liveField === 'regular' ? quote?.regular?.regularMarketTradeTime : quote?.tradeTime);
+  const live = positive(liveField === 'regular' ? quote?.regular?.regularMarketLastPrice : quote?.lastPrice);
+  const close = positive(quote?.closePrice ?? quote?.quote?.closePrice);
+  const closed = String(quote?.securityStatus || quote?.quote?.securityStatus || '').toLowerCase() === 'closed';
+  if (liveField === 'last' && tradeDate === session && closed && live != null) {
+    return { price: live, source: 'quote.lastPrice', date: tradeDate };
+  }
+  if (liveField === 'regular' && tradeDate === session && live != null) {
+    return { price: live, source: 'regular.regularMarketLastPrice', date: tradeDate };
+  }
+  if (tradeDate && tradeDate > session && close != null) {
+    return { price: close, source: 'quote.closePrice', date: session };
+  }
+  return null;
+}
+
 function sessionQuote(node: any, session: string): { es: { price: number; source: string; date: string }; spx: { price: number; source: string; date: string }; spy: { price: number; source: string; date: string } } | null {
   const esQuote = node.es?.quote ?? {};
   const esReference = node.es?.reference ?? {};
   const esPrice = positive(esReference.futureSettlementPrice);
   const esDate = timeDate(esQuote.settleTime);
-  const spxQuote = node.spx?.quote ?? {};
-  const spxTradeDate = timeDate(spxQuote.tradeTime);
-  const spxPrice = spxTradeDate === session && String(spxQuote.securityStatus).toLowerCase() === 'closed' ? positive(spxQuote.lastPrice) : null;
-  const spyRegular = node.spy?.regular ?? {};
-  const spyDate = timeDate(spyRegular.regularMarketTradeTime);
-  const spyPrice = spyDate === session ? positive(spyRegular.regularMarketLastPrice) : null;
-  if (esPrice == null || esDate !== session || spxPrice == null || spyPrice == null) return null;
+  const spx = rolledClose(node.spx?.quote, session, 'last');
+  const spy = rolledClose({
+    closePrice: node.spy?.quote?.closePrice,
+    regular: node.spy?.regular,
+  }, session, 'regular');
+  if (esPrice == null || esDate !== session || !spx || !spy) return null;
   return {
     es: { price: esPrice, source: 'reference.futureSettlementPrice', date: esDate },
-    spx: { price: spxPrice, source: 'quote.lastPrice', date: spxTradeDate! },
-    spy: { price: spyPrice, source: 'regular.regularMarketLastPrice', date: spyDate! },
+    spx,
+    spy,
   };
 }
 
@@ -464,4 +480,17 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
 export function reportJson(report: EsGexReport): unknown {
   const { text: _text, ...data } = report;
   return data;
+}
+
+export async function liveEsQuote(userId: string): Promise<{ esLast: number; vix: number | null; priceTime: string } | null> {
+  const quotes = await getJson(userId, '/quotes', { symbols: '$VIX,/ES' });
+  const es = priceOf(quoteNode(quotes.body, '/ES'));
+  const vixNode = quoteNode(quotes.body, '$VIX');
+  const esLast = roundQuarter(es.last ?? NaN);
+  if (!Number.isFinite(esLast)) return null;
+  return {
+    esLast,
+    vix: positive(vixNode?.quote?.lastPrice, vixNode?.quote?.mark),
+    priceTime: stamp(es.time),
+  };
 }
