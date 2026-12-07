@@ -5,6 +5,7 @@ import { gexPayload } from '@/lib/plan/brief';
 import { applyLast, EsGexReport } from '@/lib/plan/es-format';
 import { readPlan } from '@/lib/plan/engine';
 import { PLAN_TICKERS, PlanLevel, PlanTicker, PlanView, Regime } from '@/lib/plan/types';
+import MarketContextPanel from './market-context-panel';
 import { analyzePlan, loadPlan, schwabStatus } from './actions';
 
 const REGIME_LABEL: Record<Regime, string> = {
@@ -179,6 +180,8 @@ export default function PlanClient() {
           price={price}
         />
       )}
+
+      <MarketContextPanel />
     </div>
   );
 }

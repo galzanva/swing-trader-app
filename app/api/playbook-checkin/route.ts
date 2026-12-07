@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db/prisma';
+import { ruleCoversDate } from '@/lib/playbooks';
 
 function ymdOk(raw: unknown): raw is string {
   return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw);
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
     include: { rules: { orderBy: { sortOrder: 'asc' } } },
   });
   if (!playbook) return NextResponse.json({ success: true, playbook: null, day: null });
+  const rules = playbook.rules.filter((rule) => ruleCoversDate(rule, date));
 
   const day = await prisma.playbookDay.findUnique({
     where: { playbookId_date: { playbookId: playbook.id, date: new Date(`${date}T00:00:00.000Z`) } },
@@ -28,7 +30,7 @@ export async function GET(request: NextRequest) {
   });
   return NextResponse.json({
     success: true,
-    playbook: { id: playbook.id, name: playbook.name, rules: playbook.rules },
+    playbook: { id: playbook.id, name: playbook.name, rules },
     day: day
       ? {
           followedAll: day.followedAll,
@@ -54,7 +56,8 @@ export async function PUT(request: NextRequest) {
   if (!playbook) return NextResponse.json({ error: 'No active playbook' }, { status: 400 });
 
   const checksIn = body.checks && typeof body.checks === 'object' ? body.checks as Record<string, boolean> : {};
-  const followedAll = playbook.rules.length > 0 && playbook.rules.every((r) => checksIn[r.id] === true);
+  const rules = playbook.rules.filter((rule) => ruleCoversDate(rule, body.date));
+  const followedAll = rules.length > 0 && rules.every((r) => checksIn[r.id] === true);
   const when = new Date(`${body.date}T00:00:00.000Z`);
   const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) || null : null;
 
@@ -70,8 +73,9 @@ export async function PUT(request: NextRequest) {
     update: { followedAll, note },
   });
 
-  await prisma.playbookDayCheck.deleteMany({ where: { dayId: day.id } });
-  const rows = playbook.rules
+  const ruleIds = rules.map((rule) => rule.id);
+  await prisma.playbookDayCheck.deleteMany({ where: { dayId: day.id, ruleId: { in: ruleIds } } });
+  const rows = rules
     .filter((r) => r.id in checksIn)
     .map((r) => ({ dayId: day.id, ruleId: r.id, followed: checksIn[r.id] === true }));
   if (rows.length) await prisma.playbookDayCheck.createMany({ data: rows });

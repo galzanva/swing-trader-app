@@ -391,10 +391,14 @@ model Playbook {
 }
 
 model PlaybookRule {
-  id         String @id @default(cuid())
-  playbookId String
-  text       String @db.Text
-  sortOrder  Int    @default(0)
+  id            String    @id @default(cuid())
+  playbookId    String
+  text          String    @db.Text
+  sortOrder     Int       @default(0)
+  /// First journal day this wording applies. Null means it applies from the first check-in.
+  effectiveFrom DateTime?
+  /// First journal day this wording no longer applies. Null means it is still on the playbook.
+  retiredOn     DateTime?
 
   playbook Playbook           @relation(fields: [playbookId], references: [id], onDelete: Cascade)
   checks   PlaybookDayCheck[]

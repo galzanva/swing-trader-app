@@ -1,10 +1,25 @@
 import { prisma } from '@/lib/db/prisma';
 import { futuresRoot, isFuturesTicker } from '@/lib/journal-paste-import';
+import { nyDate } from '@/lib/plan/dates';
 import { journalStoredYmd } from '@/lib/trade-dates';
 
-export async function replacePlaybookRules(playbookId: string, lines: string[]) {
+function journalDay(ymd: string) {
+  return new Date(`${ymd}T00:00:00.000Z`);
+}
+
+/** A wording applies on a journal day from effectiveFrom through the day before retiredOn. */
+export function ruleCoversDate(
+  rule: { effectiveFrom: Date | null; retiredOn: Date | null },
+  date: string,
+) {
+  if (rule.effectiveFrom && journalStoredYmd(rule.effectiveFrom) > date) return false;
+  if (rule.retiredOn && journalStoredYmd(rule.retiredOn) <= date) return false;
+  return true;
+}
+
+export async function replacePlaybookRules(playbookId: string, lines: string[], asOf?: string | null) {
   const existing = await prisma.playbookRule.findMany({
-    where: { playbookId },
+    where: { playbookId, retiredOn: null },
     orderBy: { sortOrder: 'asc' },
   });
   const used = new Set<string>();
@@ -18,13 +33,32 @@ export async function replacePlaybookRules(playbookId: string, lines: string[]) 
       }
     } else {
       const created = await prisma.playbookRule.create({
-        data: { playbookId, text, sortOrder: i },
+        data: {
+          playbookId,
+          text,
+          sortOrder: i,
+          effectiveFrom: asOf ? journalDay(asOf) : null,
+        },
       });
       used.add(created.id);
     }
   }
-  const drop = existing.filter((r) => !used.has(r.id)).map((r) => r.id);
-  if (drop.length) await prisma.playbookRule.deleteMany({ where: { id: { in: drop } } });
+  const drop = existing.filter((r) => !used.has(r.id));
+  for (const rule of drop) {
+    const priorChecks = asOf
+      ? await prisma.playbookDayCheck.count({
+          where: { ruleId: rule.id, day: { date: { lt: journalDay(asOf) } } },
+        })
+      : 0;
+    if (priorChecks > 0 && asOf) {
+      await prisma.playbookRule.update({
+        where: { id: rule.id },
+        data: { retiredOn: journalDay(asOf) },
+      });
+    } else {
+      await prisma.playbookRule.delete({ where: { id: rule.id } });
+    }
+  }
 }
 
 export async function replacePlaybookStrategies(playbookId: string, userId: string, strategyIds: string[]) {
@@ -150,13 +184,17 @@ export async function playbookDiscipline(
     where: playbookId ? { id: playbookId, userId } : { userId, isActive: true },
     include: {
       strategies: { include: { strategy: { select: { id: true, name: true } } } },
-      rules: { orderBy: { sortOrder: 'asc' }, select: { id: true, text: true } },
+      rules: {
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true, text: true, effectiveFrom: true, retiredOn: true },
+      },
     },
   });
   if (!playbook) {
     return { playbook: null, followed: emptyBucket(), missed: emptyBucket(), recent: [] as const, limits: null, totalDays: 0 };
   }
-  const limits = ruleLimits(playbook.rules.map((r) => r.text));
+  const today = nyDate();
+  const limits = ruleLimits(playbook.rules.filter((rule) => ruleCoversDate(rule, today)).map((rule) => rule.text));
   const canReplay = limitsActive(limits);
 
   const days = await prisma.playbookDay.findMany({
@@ -236,13 +274,20 @@ export async function playbookDiscipline(
     tradesByDay.set(day, [...(tradesByDay.get(day) || []), t]);
   }
 
-  // A rule is in force on a day once some check-in on or before that day includes it.
-  // A rule added later must not rewrite older days that never had a box for it.
+  // A rule is in force on a day once a check-in on or before that day includes it,
+  // and only on dates its wording covers. Removing a rule later keeps it on earlier days.
+  const ruleById = new Map(playbook.rules.map((rule) => [rule.id, rule]));
   const seen = new Set<string>();
   const inForceByDate = new Map<string, Set<string>>();
   for (const d of [...days].reverse()) {
     for (const c of d.checks) seen.add(c.ruleId);
-    inForceByDate.set(journalStoredYmd(d.date), new Set(seen));
+    const date = journalStoredYmd(d.date);
+    const force = new Set<string>();
+    for (const id of seen) {
+      const rule = ruleById.get(id);
+      if (rule && ruleCoversDate(rule, date)) force.add(id);
+    }
+    inForceByDate.set(date, force);
   }
 
   const from = range?.from && /^\d{4}-\d{2}-\d{2}$/.test(range.from) ? range.from : null;
