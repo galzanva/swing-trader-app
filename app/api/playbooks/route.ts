@@ -5,7 +5,7 @@ import { prisma } from '@/lib/db/prisma';
 import { replacePlaybookRules, replacePlaybookStrategies, setActivePlaybook } from '@/lib/playbooks';
 
 const include = {
-  rules: { orderBy: { sortOrder: 'asc' as const } },
+  rules: { where: { retiredOn: null }, orderBy: { sortOrder: 'asc' as const } },
   strategies: { include: { strategy: { select: { id: true, name: true } } } },
 };
 

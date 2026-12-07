@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db/prisma';
+import { nyDate } from '@/lib/plan/dates';
 import { replacePlaybookRules, replacePlaybookStrategies, setActivePlaybook } from '@/lib/playbooks';
 
 const include = {
-  rules: { orderBy: { sortOrder: 'asc' as const } },
+  rules: { where: { retiredOn: null }, orderBy: { sortOrder: 'asc' as const } },
   strategies: { include: { strategy: { select: { id: true, name: true } } } },
 };
 
@@ -29,7 +30,7 @@ export async function PUT(
     if (Object.keys(data).length) await prisma.playbook.update({ where: { id }, data });
     if (Array.isArray(body.rules)) {
       const rules = body.rules.map((r: unknown) => String(r).trim()).filter(Boolean).slice(0, 40);
-      await replacePlaybookRules(id, rules);
+      await replacePlaybookRules(id, rules, nyDate());
     }
     if (Array.isArray(body.strategyIds)) {
       await replacePlaybookStrategies(
