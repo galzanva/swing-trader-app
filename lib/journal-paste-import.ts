@@ -219,7 +219,6 @@ export function inferBroker(text: string, brokers: BrokerRef[]): string | null {
   const t = text.toLowerCase();
   const rules: [RegExp, string][] = [
     [/topstep[^\n]{0,40}funded/i, 'topstep-funded'],
-    [/funded account/i, 'topstep-funded'],
     [/topstep[^\n]{0,40}eval/i, 'topstep-eval'],
     [/acct\s*#?\s*5/i, 'topstep-eval'],
     [/tradethepool[^\n]{0,30}funded/i, 'tradethepool-funded'],
@@ -227,6 +226,8 @@ export function inferBroker(text: string, brokers: BrokerRef[]): string | null {
     [/tradethepool/i, 'tradethepool-eval'],
     [/webull/i, 'webull'],
     [/robinhood/i, 'robinhood'],
+    [/lucid[^\n]{0,40}funded/i, 'lucid-funded'],
+    [/lucid[^\n]{0,40}eval/i, 'lucid-eval'],
   ];
   for (const [re, slug] of rules) {
     if (re.test(t) && brokers.some((b) => b.slug === slug)) return slug;
@@ -237,6 +238,19 @@ export function inferBroker(text: string, brokers: BrokerRef[]): string | null {
     if (/funded/.test(t)) return funded?.slug ?? null;
     if (/eval/.test(t)) return evalAcc?.slug ?? null;
     return evalAcc?.slug || funded?.slug || null;
+  }
+  if (/lucid/.test(t)) {
+    const funded = brokers.find((b) => b.slug === 'lucid-funded');
+    const evalAcc = brokers.find((b) => b.slug === 'lucid-eval');
+    if (/funded/.test(t)) return funded?.slug ?? null;
+    if (/eval/.test(t)) return evalAcc?.slug ?? null;
+    return funded?.slug || evalAcc?.slug || null;
+  }
+  const named = [...brokers].sort((a, b) => b.name.length - a.name.length);
+  for (const broker of named) {
+    const name = broker.name.toLowerCase();
+    const words = broker.slug.replace(/-/g, ' ');
+    if ((name.length > 3 && t.includes(name)) || (words.length > 3 && t.includes(words))) return broker.slug;
   }
   return null;
 }
@@ -560,16 +574,10 @@ export function parseDeterministic(
   defaultBroker: string,
   strategies: StrategyRef[],
   year = new Date().getFullYear(),
+  brokers: BrokerRef[] = [],
 ): ParseResult {
   const warnings: string[] = [];
-  const inferredBroker = inferBroker(text, [
-    { slug: 'topstep-eval', name: 'TopStep (Eval)' },
-    { slug: 'topstep-funded', name: 'TopStep (Funded)' },
-    { slug: 'tradethepool-eval', name: 'TradeThePool (Eval)' },
-    { slug: 'tradethepool-funded', name: 'TradeThePool (Funded)' },
-    { slug: 'webull', name: 'Webull' },
-    { slug: 'robinhood', name: 'Robinhood' },
-  ]);
+  const inferredBroker = inferBroker(text, brokers);
   const broker = inferredBroker || defaultBroker;
 
   const table = parseTable(text, broker, strategies, year, warnings);

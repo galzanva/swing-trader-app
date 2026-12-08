@@ -92,7 +92,6 @@ export default function PlanClient() {
     const result = await analyzePlan(ticker);
     setRunning(false);
     if (!result.ok) {
-      if (result.error.includes('OPEN_INTEREST_EMPTY')) return;
       setError(result.error);
       if (result.error.toLowerCase().includes('connect schwab')) setConnected(false);
       return;

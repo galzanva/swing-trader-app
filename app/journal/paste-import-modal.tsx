@@ -185,7 +185,7 @@ export default function PasteImportModal({
               </select>
             </label>
             <p className="text-sm text-text-muted self-end pb-2">
-              Detected account from the paste overrides this if it is obvious (Topstep Funded vs Eval).
+              Detected account from the paste overrides this when the note names an account.
             </p>
           </div>
 
