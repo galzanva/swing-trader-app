@@ -26,7 +26,12 @@ async function getJson(userId: string, apiPath: string, params: Record<string, s
     const url = new URL(`${MARKET}${apiPath}`);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+      },
       cache: 'no-store',
     });
     const text = await response.text();
@@ -136,10 +141,6 @@ function priceOf(node: any): { last: number | null; close: number | null; time: 
 
 function bn(value: number): string {
   return (value / 1e9).toFixed(2);
-}
-
-function field(label: string, value: string): string {
-  return `${label.padEnd(18)}${value}`;
 }
 
 function sessionStats(candles: any[], accept: (date: string, minutes: number) => boolean) {
@@ -285,10 +286,32 @@ function completedSession(now: number): string {
   return parts.minutes >= 16 * 60 ? parts.date : previousWeekday(parts.date);
 }
 
+function epochMs(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value > 0 && value < 1e12 ? value * 1000 : value;
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    return parsed > 0 && parsed < 1e12 ? parsed * 1000 : parsed;
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
 function timeDate(value: unknown): string | null {
-  const ms = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
-  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const ms = epochMs(value);
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return null;
   return nyParts(ms).date;
+}
+
+function assertFreshChain(quoteTime: unknown, now: number) {
+  const ms = epochMs(quoteTime);
+  if (ms == null) throw new PlanSourceError('Schwab did not return a chain quote time. The chain was not used.');
+  const ageMin = (now - ms) / 60000;
+  if (ageMin > 15) {
+    throw new PlanSourceError(`CHAIN_TIME ${stamp(ms)} is ${Math.round(ageMin)} minutes old. A chain older than 15 minutes was not used.`);
+  }
 }
 
 function rolledClose(quote: any, session: string, liveField: 'last' | 'regular'): { price: number; source: string; date: string } | null {
@@ -335,30 +358,65 @@ function spxOiReason(book: { chainStatus: string; roots: Set<string>; oiSum: num
   return 'ok';
 }
 
-export async function buildEsGex(userId: string, options: { allExpirations: boolean }): Promise<{ report: EsGexReport; contract: string | null }> {
+async function emptySpx(userId: string, oiSum: number, oiMax: number): Promise<never> {
+  const params = {
+    symbol: '$SPX',
+    contractType: 'ALL',
+    strategy: 'SINGLE',
+    includeUnderlyingQuote: 'true',
+    fromDate: '2026-12-18',
+    toDate: '2026-12-18',
+    strike: '7300',
+  };
+  const response = await getJson(userId, '/chains', params);
+  const raw = rawAtStrike(response.body, 7300);
+  const lines = [
+    'SPX open interest is 0. SPY was not used.',
+    `OI_SUM ${oiSum}`,
+    `OI_MAX ${oiMax}`,
+    `REQUEST ${Object.entries(params).map(([key, value]) => `${key}=${value}`).join(' ')}`,
+    'RAW',
+    JSON.stringify(raw.length ? raw : {
+      status: response.body?.status ?? response.status,
+      quoteTime: response.body?.underlying?.quoteTime ?? null,
+      note: '7300 call and put were not in the response',
+    }, null, 2),
+  ];
+  throw new PlanSourceError(lines.join('\n'));
+}
+
+function rawAtStrike(body: any, strike: number): unknown[] {
+  const found: unknown[] = [];
+  for (const map of [body?.callExpDateMap, body?.putExpDateMap]) {
+    if (!map || typeof map !== 'object') continue;
+    for (const strikes of Object.values(map as Record<string, any>)) {
+      if (!strikes || typeof strikes !== 'object') continue;
+      for (const [key, rows] of Object.entries(strikes as Record<string, any>)) {
+        if (Math.abs(Number(key) - strike) > 0.01) continue;
+        found.push(rows);
+      }
+    }
+  }
+  return found;
+}
+
+export async function buildEsGex(userId: string, options: { allExpirations: boolean; proxy?: boolean }): Promise<{ report: EsGexReport; contract: string | null }> {
   const today = nyDate();
   const opex = nextMonthlyOpex(today);
   const now = Date.now();
   const zeroDte = nyParts(now).minutes >= 16 * 60 ? nextWeekday(today) : today;
   const spxDates = await expirationDates(userId, '$SPX', zeroDte, opex, options.allExpirations);
   const spxBook = await readBook(userId, '$SPX', spxDates, now);
+  assertFreshChain(spxBook.chainTime, now);
   let book = spxBook;
   let proxy = false;
-  if (book.oiSum < 1000 || book.oiMax <= 0) {
+  if (book.oiSum <= 0 || book.oiMax <= 0) {
+    if (!options.proxy) await emptySpx(userId, book.oiSum, book.oiMax);
     const spyDates = await expirationDates(userId, 'SPY', zeroDte, opex, options.allExpirations);
     const spy = await readBook(userId, 'SPY', spyDates, now);
-    if (spy.oiSum < 1000 || spy.oiMax <= 0) {
-      const lines = [
-        field('BOOK', 'SPX'),
-        field('STATUS', 'OPEN_INTEREST_EMPTY'),
-        field('SYMBOL', '$SPX'),
-        field('ROOTS', [...book.roots].sort().join(',') || 'NONE'),
-        field('EXPIRATIONS', String(book.expirations)),
-        field('THROUGH', options.allExpirations ? 'ALL' : opex),
-        field('OI_SUM', String(book.oiSum)),
-        field('OI_MAX', String(book.oiMax)),
-      ];
-      throw new PlanSourceError(lines.join('\n'));
+    assertFreshChain(spy.chainTime, now);
+    if (spy.oiSum <= 0 || spy.oiMax <= 0) {
+      throw new PlanSourceError('SPX open interest is 0 and the SPY proxy chain is empty.');
     }
     book = spy;
     proxy = true;
@@ -375,6 +433,15 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
   const es = priceOf(esNode);
   const esLast = roundQuarter(es.last ?? es.close ?? NaN);
   const sessionDate = completedSession(now);
+  const settleMs = epochMs(esNode?.quote?.settleTime);
+  const settleDate = settleMs == null ? null : nyParts(settleMs).date;
+  const settlePrice = positive(esNode?.reference?.futureSettlementPrice);
+  if (settlePrice == null || settleDate == null) {
+    throw new PlanSourceError('Schwab did not return quote.settleTime for the CME settlement.');
+  }
+  if (settleDate !== sessionDate) {
+    throw new PlanSourceError(`Schwab settlement ${settlePrice} is dated ${settleDate} from quote.settleTime, not the last completed session ${sessionDate}.`);
+  }
   const session = sessionQuote({ es: esNode, spx: spxNode, spy: spyNode }, sessionDate);
   if (!Number.isFinite(esLast) || !session) {
     throw new PlanSourceError(`Schwab did not return the ${sessionDate} CME settlement and cash closes.`);

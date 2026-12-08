@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
 
     const year = new Date().getFullYear();
     const today = todayInTimezone('America/New_York');
-    const det = parseDeterministic(text, defaultBroker, strategies, year);
+    const det = parseDeterministic(text, defaultBroker, strategies, year, brokers);
     let result: ParseResult = det;
     let llmError: string | null = null;
 
