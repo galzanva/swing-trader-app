@@ -1,4 +1,5 @@
 import { parseJournalFills, type JournalFill } from '@/lib/journal-fills';
+import { accountCountFromNote, fundedAccountCount } from '@/lib/copy-accounts';
 
 /** Parse pasted journal dumps (CSV, pipe tables, MNQ session notes) into trade rows. */
 
@@ -24,6 +25,7 @@ export interface PasteTrade {
   notes: string | null;
   exitReason: 'hit_target' | 'stopped_out' | 'manual_exit' | 'time_exit' | null;
   broker: string;
+  fundedAccounts: number;
   holdingDays: number;
   isOpen: boolean;
   instrumentType: 'FUTURES' | 'EQUITY' | null;
@@ -385,6 +387,7 @@ export function finalizeTrade(
     notes,
     exitReason: partial.exitReason ?? exitReasonFromPl(profitLoss, notes),
     broker: partial.broker || defaultBroker,
+    fundedAccounts: accountCountFromNote(notes) ?? fundedAccountCount(partial.fundedAccounts),
     holdingDays: holdingDays(partial.entryDate, exitDate),
     isOpen: partial.isOpen ?? !hasExit,
     instrumentType: fut ? 'FUTURES' : 'EQUITY',
@@ -629,7 +632,7 @@ export function llmParsePrompt(args: {
     system: `You extract trading journal rows from messy pasted notes. Return ONLY valid JSON:
 {"inferredBroker":"slug-or-null","defaultTicker":"MNQZ6-or-null","sessionNotes":"short","trades":[...]}
 Each trade:
-{"ticker":"MNQZ6","direction":"long|short","tradeType":"intraday","entryDate":"YYYY-MM-DD","exitDate":"YYYY-MM-DD|null","entryTime":"HH:MM:SS|null","exitTime":"HH:MM:SS|null","exit2Time":"HH:MM:SS|null","entryPrice":0,"exitPrice":0,"exit2Price":null,"fills":[{"side":"entry|exit","time":"HH:MM:SS","price":0}],"qty":5,"profitLoss":-12.5,"strategy":"name or null","notes":"string or null","exitReason":"hit_target|stopped_out|manual_exit|null","broker":"slug or null"}
+{"ticker":"MNQZ6","direction":"long|short","tradeType":"intraday","entryDate":"YYYY-MM-DD","exitDate":"YYYY-MM-DD|null","entryTime":"HH:MM:SS|null","exitTime":"HH:MM:SS|null","exit2Time":"HH:MM:SS|null","entryPrice":0,"exitPrice":0,"exit2Price":null,"fills":[{"side":"entry|exit","time":"HH:MM:SS","price":0}],"qty":5,"profitLoss":-12.5,"strategy":"name or null","notes":"string or null","exitReason":"hit_target|stopped_out|manual_exit|null","broker":"slug or null","fundedAccounts":1}
 Rules:
 - Prefer explicit P/L from the paste over recalculating.
 - Buy/Long = long. Sell/Short = short.
@@ -642,6 +645,7 @@ Rules:
 - ES = $50/pt, MES = $5/pt, MNQ = $2/pt, NQ = $20/pt.
 - Map setup names onto these strategies when close: ${args.strategies.map((s) => s.name).join('; ')}
 - Broker slugs: ${args.brokers.map((b) => `${b.slug} (${b.name})`).join('; ')}
+- If a trade note or the top of the paste says how many funded accounts took it ("2 funded accounts", "copy traded across 2", "accounts: 2"), set fundedAccounts to that count. Otherwise 1. Do not multiply profitLoss.
 - Skip prose, totals, and rule lists that are not fills.
 - Do not invent prices. Skip a row if entry price is missing.`,
     user: `Default broker: ${args.defaultBroker}\n\nPASTE:\n${args.text.slice(0, 24000)}`,
@@ -731,6 +735,7 @@ export function tradesFromLlmJson(raw: string, defaultBroker: string, strategies
       notes: r.notes || null,
       exitReason: r.exitReason || null,
       broker: r.broker || broker,
+      fundedAccounts: accountCountFromNote(r.notes) ?? fundedAccountCount(r.fundedAccounts),
     }, broker));
   }
 

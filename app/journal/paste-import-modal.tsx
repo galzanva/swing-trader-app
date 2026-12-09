@@ -24,6 +24,7 @@ type PreviewTrade = {
   notes: string | null;
   exitReason: string | null;
   broker: string;
+  fundedAccounts?: number;
   fingerprint: string;
   duplicate: boolean;
 };
@@ -237,6 +238,7 @@ export default function PasteImportModal({
                       <th className="px-3 py-2 text-right">Entry</th>
                       <th className="px-3 py-2 text-right">Exit</th>
                       <th className="px-3 py-2 text-right">P/L</th>
+                      <th className="px-3 py-2 text-right">Accts</th>
                       <th className="px-3 py-2">Setup</th>
                     </tr>
                   </thead>
@@ -264,6 +266,7 @@ export default function PasteImportModal({
                         <td className="px-3 py-2 text-right tabular-nums">{entryPriceLine(t.entryPrice, t).replace(/\$/g, '')}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{t.exitPrice == null ? '—' : exitPriceLine(t).replace(/\$/g, '')}</td>
                         <td className={`px-3 py-2 text-right tabular-nums font-medium ${(t.profitLoss ?? 0) >= 0 ? 'text-profit' : 'text-loss'}`}>{fmt(t.profitLoss)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-text-secondary">{(t.fundedAccounts ?? 1) > 1 ? `×${t.fundedAccounts}` : '1'}</td>
                         <td className="px-3 py-2 text-text-secondary max-w-[160px] truncate" title={t.strategy || ''}>
                           {t.duplicate ? 'Already imported' : (t.strategy || '—')}
                         </td>

@@ -8,6 +8,7 @@ import { WinRateRing } from '@/app/components/charts';
 import { formatJournalDateShort, todayInTimezone } from '@/lib/trade-dates';
 import { entryClockLine, entryPriceLine, exitPriceLine } from '@/lib/journal-fills';
 import { formatPointMove, futuresPointMove, isFuturesTrade } from '@/lib/futures-trade';
+import { fundedAccountCount, scaledPnl } from '@/lib/copy-accounts';
 import PlaybookDiscipline from '@/app/playbook/playbook-discipline';
 import SessionSummary from '@/app/session-notes/session-summary';
 
@@ -22,11 +23,13 @@ interface Stats {
   losses: number;
   avgWin: number;
   avgLoss: number;
-  largestWin: { ticker: string; pnl: number; returnPct: number; date: string } | null;
-  largestLoss: { ticker: string; pnl: number; returnPct: number; date: string } | null;
+  accountPL: number;
+  copyTraded: boolean;
+  largestWin: { ticker: string; pnl: number; accountPnl: number; accounts: number; returnPct: number; date: string } | null;
+  largestLoss: { ticker: string; pnl: number; accountPnl: number; accounts: number; returnPct: number; date: string } | null;
 }
 
-interface DailyBreakdown { date: string; pnl: number; trades: number; }
+interface DailyBreakdown { date: string; pnl: number; accountPnl: number; trades: number; copy: boolean; }
 
 interface RecentTrade {
   id: string;
@@ -47,6 +50,7 @@ interface RecentTrade {
   isOpen: boolean;
   returnPct: number | null;
   profitLoss: number | null;
+  fundedAccounts: number;
 }
 
 const fmt = (n: number) => {
@@ -126,7 +130,9 @@ export default function DashboardNewClient({ session }: { session: Session }) {
         dayNum: d.getDate(),
         dateStr,
         pnl: daily?.pnl ?? 0,
+        accountPnl: daily?.accountPnl ?? 0,
         trades: daily?.trades ?? 0,
+        copy: daily?.copy ?? false,
         isToday,
         isFuture,
       });
@@ -186,7 +192,10 @@ export default function DashboardNewClient({ session }: { session: Session }) {
                   <div className={`text-lg lg:text-xl font-bold tabular-nums ${d.pnl >= 0 ? 'text-profit' : 'text-loss'}`}>
                     {fmtShort(d.pnl)}
                   </div>
-                  <div className="text-sm text-text-muted">{d.trades} trade{d.trades !== 1 ? 's' : ''}</div>
+                  {d.copy && (
+                    <div className="text-[11px] leading-tight text-text-muted tabular-nums">1 acct {fmtShort(d.accountPnl)}</div>
+                  )}
+                  <div className="text-sm text-text-muted">{d.trades} trade{d.trades !== 1 ? 's' : ''}{d.copy ? ' · copy' : ''}</div>
                 </>
               ) : (
                 <>
@@ -203,7 +212,12 @@ export default function DashboardNewClient({ session }: { session: Session }) {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 lg:gap-5">
         <StatCard label="Total Trades" value={stats.totalTrades.toString()} />
         <StatCard label="Win Rate" value={`${stats.winRate}%`} variant={stats.winRate >= 50 ? 'profit' : 'loss'} />
-        <StatCard label="Total P/L" value={fmt(stats.totalPL)} variant={stats.totalPL >= 0 ? 'profit' : 'loss'} />
+        <StatCard
+          label="Total P/L"
+          value={fmt(stats.totalPL)}
+          hint={stats.copyTraded ? `1 account ${fmt(stats.accountPL)}` : undefined}
+          variant={stats.totalPL >= 0 ? 'profit' : 'loss'}
+        />
         <StatCard label="Profit Factor" value={stats.profitFactor === Infinity ? '∞' : stats.profitFactor?.toFixed(2) ?? '0'} variant={stats.profitFactor >= 1 ? 'profit' : 'loss'} />
         <StatCard label="Avg P/L" value={fmt(stats.avgPL)} variant={stats.avgPL >= 0 ? 'profit' : 'loss'} />
       </div>
@@ -265,6 +279,9 @@ export default function DashboardNewClient({ session }: { session: Session }) {
               <div className="text-4xl lg:text-5xl font-bold text-profit tabular-nums tracking-tight">{fmt(stats.largestWin.pnl)}</div>
               <div className="text-xl text-text-primary mt-3 font-semibold">{stats.largestWin.ticker}</div>
               <div className="text-base text-text-muted mt-2">{stats.largestWin.date} · {stats.largestWin.returnPct > 0 ? '+' : ''}{stats.largestWin.returnPct}%</div>
+              {stats.largestWin.accounts > 1 && (
+                <div className="text-sm text-text-muted mt-1">1 account {fmt(stats.largestWin.accountPnl)} · ×{stats.largestWin.accounts} copy</div>
+              )}
             </>
           ) : (
             <div className="text-lg text-text-muted mt-2">No winning trades</div>
@@ -279,6 +296,9 @@ export default function DashboardNewClient({ session }: { session: Session }) {
               <div className="text-4xl lg:text-5xl font-bold text-loss tabular-nums tracking-tight">{fmt(stats.largestLoss.pnl)}</div>
               <div className="text-xl text-text-primary mt-3 font-semibold">{stats.largestLoss.ticker}</div>
               <div className="text-base text-text-muted mt-2">{stats.largestLoss.date} · {stats.largestLoss.returnPct}%</div>
+              {stats.largestLoss.accounts > 1 && (
+                <div className="text-sm text-text-muted mt-1">1 account {fmt(stats.largestLoss.accountPnl)} · ×{stats.largestLoss.accounts} copy</div>
+              )}
             </>
           ) : (
             <div className="text-lg text-text-muted mt-2">No losing trades</div>
@@ -357,10 +377,19 @@ export default function DashboardNewClient({ session }: { session: Session }) {
                         ? formatPointMove(points)
                         : t.returnPct !== null ? `${t.returnPct > 0 ? '+' : ''}${t.returnPct.toFixed(2)}%` : '—'}
                     </td>
-                    <td className={`px-6 lg:px-8 py-5 text-right text-lg font-semibold tabular-nums ${
-                      t.profitLoss === null ? 'text-text-muted' : t.profitLoss >= 0 ? 'text-profit' : 'text-loss'
-                    }`}>
-                      {t.profitLoss !== null ? fmt(t.profitLoss) : '—'}
+                    <td className="px-6 lg:px-8 py-5 text-right">
+                      {t.profitLoss !== null ? (
+                        <>
+                          <div className={`text-lg font-semibold tabular-nums ${
+                            (fundedAccountCount(t.fundedAccounts) > 1 ? scaledPnl(t.profitLoss, t.fundedAccounts) : t.profitLoss) >= 0 ? 'text-profit' : 'text-loss'
+                          }`}>
+                            {fmt(fundedAccountCount(t.fundedAccounts) > 1 ? scaledPnl(t.profitLoss, t.fundedAccounts) : t.profitLoss)}
+                          </div>
+                          {fundedAccountCount(t.fundedAccounts) > 1 && (
+                            <div className="text-xs text-text-muted tabular-nums">1 account {fmt(t.profitLoss)} · ×{fundedAccountCount(t.fundedAccounts)}</div>
+                          )}
+                        </>
+                      ) : <div className="text-lg text-text-muted">—</div>}
                     </td>
                   </tr>
                   );
@@ -412,9 +441,10 @@ function DashHeader({ firstName, dateRange, onDateChange, timezone }: {
   );
 }
 
-function StatCard({ label, value, variant }: {
+function StatCard({ label, value, hint, variant }: {
   label: string;
   value: string;
+  hint?: string;
   variant?: 'profit' | 'loss';
 }) {
   const color = variant === 'profit' ? 'text-profit' : variant === 'loss' ? 'text-loss' : 'text-text-primary';
@@ -422,6 +452,7 @@ function StatCard({ label, value, variant }: {
     <div className="bg-surface-1 border border-border rounded-2xl p-5 lg:p-6 min-h-[120px] flex flex-col justify-center">
       <div className="text-sm text-text-muted mb-2 font-medium uppercase tracking-wider">{label}</div>
       <div className={`text-2xl lg:text-3xl font-bold tabular-nums ${color}`}>{value}</div>
+      {hint && <div className="text-xs text-text-muted mt-1 tabular-nums">{hint}</div>}
     </div>
   );
 }

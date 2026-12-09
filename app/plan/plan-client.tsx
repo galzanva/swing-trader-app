@@ -93,6 +93,7 @@ export default function PlanClient() {
     setRunning(false);
     if (!result.ok) {
       setError(result.error);
+      if (result.error.startsWith('SELF_CHECK')) setPlan(null);
       if (result.error.toLowerCase().includes('connect schwab')) setConnected(false);
       return;
     }

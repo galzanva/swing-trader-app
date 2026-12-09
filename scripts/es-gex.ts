@@ -39,7 +39,8 @@ async function main() {
 
 main()
   .catch((error) => {
-    process.stderr.write(`${error instanceof Error ? error.message : 'GEX run failed'}\n`);
+    const message = error instanceof Error ? error.message : 'GEX run failed';
+    process.stdout.write(`${message}\n`);
     process.exitCode = 1;
   })
   .finally(async () => {

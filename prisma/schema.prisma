@@ -189,6 +189,8 @@ model TradeJournal {
 
   // Broker / account tracking
   broker          String  @default("webull") @db.VarChar(30)  // "webull" | "robinhood" | "tradethepool" | etc.
+  // Funded accounts that took this same trade. The stored P/L stays one account.
+  fundedAccounts  Int     @default(1)
 
   // User-provided fields (optional)
   strategy    String?  @db.VarChar(400)  // Joined strategy names (first is primary)

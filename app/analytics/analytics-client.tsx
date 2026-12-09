@@ -467,10 +467,12 @@ export default function AnalyticsClient() {
 interface CalendarDay {
   date: string;
   pnl: number;
+  accountPnl: number;
   trades: number;
   wins: number;
   losses: number;
   winRate: number;
+  copy: boolean;
 }
 
 /** ISO week number (Mon=1 start, but we display Sun-start grid; week# is based on the Thursday of that week) */
@@ -485,7 +487,7 @@ function CalendarView({ brokerFilter }: { brokerFilter: string }) {
   const now = new Date();
   const [currentMonth, setCurrentMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
   const [days, setDays] = useState<CalendarDay[]>([]);
-  const [summary, setSummary] = useState<{ totalPL: number; totalTrades: number; tradingDays: number; greenDays: number; redDays: number } | null>(null);
+  const [summary, setSummary] = useState<{ totalPL: number; accountPL: number; copy: boolean; totalTrades: number; tradingDays: number; greenDays: number; redDays: number } | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -547,7 +549,7 @@ function CalendarView({ brokerFilter }: { brokerFilter: string }) {
     for (let i = 0; i < 7; i++) {
       const dateStr = getDateStr(dayOffset);
       const isCurrentMonth = dayOffset >= 1 && dayOffset <= daysInMonth;
-      const dayData = dayMap.get(dateStr) || { date: dateStr, pnl: 0, trades: 0, wins: 0, losses: 0, winRate: 0 };
+      const dayData = dayMap.get(dateStr) || { date: dateStr, pnl: 0, accountPnl: 0, trades: 0, wins: 0, losses: 0, winRate: 0, copy: false };
       week.push({ day: dayData, isCurrentMonth });
       dayOffset++;
     }
@@ -560,6 +562,8 @@ function CalendarView({ brokerFilter }: { brokerFilter: string }) {
   const weekSummaries = weeks.map(week => {
     const tradingCells = week.filter(c => c.day.trades > 0);
     const pnl = tradingCells.reduce((s, c) => s + c.day.pnl, 0);
+    const accountPnl = tradingCells.reduce((s, c) => s + c.day.accountPnl, 0);
+    const copy = tradingCells.some(c => c.day.copy);
     const trades = tradingCells.reduce((s, c) => s + c.day.trades, 0);
     const wins = tradingCells.reduce((s, c) => s + c.day.wins, 0);
     // Get week number from the Thursday of this week (standard ISO approach)
@@ -567,6 +571,8 @@ function CalendarView({ brokerFilter }: { brokerFilter: string }) {
     const weekNum = getISOWeekNumber(thursdayDate);
     return {
       pnl: Math.round(pnl * 100) / 100,
+      accountPnl: Math.round(accountPnl * 100) / 100,
+      copy,
       trades,
       days: tradingCells.length,
       wins,
@@ -603,6 +609,9 @@ function CalendarView({ brokerFilter }: { brokerFilter: string }) {
             <span className={`font-bold text-lg ${summary.totalPL > 0 ? 'text-profit' : summary.totalPL < 0 ? 'text-loss' : 'text-text-secondary'}`}>
               {fmt(summary.totalPL)}
             </span>
+            {summary.copy && (
+              <span className="text-text-muted text-xs tabular-nums">1 account {fmt(summary.accountPL)}</span>
+            )}
             <span className="text-text-muted">{summary.tradingDays} days</span>
             <span className="text-profit">{summary.greenDays} green</span>
             <span className="text-loss">{summary.redDays} red</span>
@@ -645,6 +654,9 @@ function CalendarView({ brokerFilter }: { brokerFilter: string }) {
                         <div className={`text-base font-bold tabular-nums ${cell.day.pnl > 0 ? 'text-profit' : 'text-loss'}`}>
                           {fmt(cell.day.pnl)}
                         </div>
+                        {cell.day.copy && (
+                          <div className="text-[11px] leading-tight text-text-muted tabular-nums">1 acct {fmt(cell.day.accountPnl)} · copy</div>
+                        )}
                         <div className="text-xs text-text-muted">
                           {cell.day.trades} trade{cell.day.trades !== 1 ? 's' : ''}
                         </div>
@@ -673,6 +685,9 @@ function CalendarView({ brokerFilter }: { brokerFilter: string }) {
                     <div className={`text-base font-bold tabular-nums ${ws.pnl > 0 ? 'text-profit' : ws.pnl < 0 ? 'text-loss' : 'text-text-secondary'}`}>
                       {fmt(ws.pnl)}
                     </div>
+                    {ws.copy && (
+                      <div className="text-[11px] leading-tight text-text-muted tabular-nums">1 acct {fmt(ws.accountPnl)}</div>
+                    )}
                     <div className="text-xs text-text-muted mt-1">{ws.days} days</div>
                     <div className="text-xs text-text-muted">{ws.trades} trades</div>
                     <div className="text-xs text-text-muted">{ws.winRate}% WR</div>

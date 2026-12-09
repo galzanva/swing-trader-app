@@ -11,6 +11,7 @@ import { formatJournalStoredDate } from '@/lib/trade-dates';
 import { entryClockLine, entryPriceLine, exitPriceLine, latestExitClock, parseJournalFills, type JournalFill } from '@/lib/journal-fills';
 import { formatPointMove, futuresPointMove, isFuturesTrade } from '@/lib/futures-trade';
 import { isFuturesTicker, pointValue } from '@/lib/journal-paste-import';
+import { fundedAccountCount, scaledPnl } from '@/lib/copy-accounts';
 
 interface Summary {
   totalTrades: number;
@@ -187,6 +188,7 @@ export default function JournalClient({ session }: JournalClientProps) {
   const [direction, setDirection] = useState<'long' | 'short'>('long');
   const [tradeType, setTradeType] = useState<'swing' | 'intraday'>('intraday');
   const [brokerForm, setBrokerForm] = useState('webull');
+  const [fundedAccounts, setFundedAccounts] = useState('1');
   const [entryPrice, setEntryPrice] = useState('');
   const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [exitPrice, setExitPrice] = useState('');
@@ -469,6 +471,7 @@ export default function JournalClient({ session }: JournalClientProps) {
         direction,
         tradeType,
         broker: brokerForm,
+        fundedAccounts: fundedAccountCount(fundedAccounts),
         entryPrice: parseFloat(entryPrice),
         entryDate,
         exitPrice: exitPrice ? parseFloat(exitPrice) : undefined,
@@ -512,6 +515,7 @@ export default function JournalClient({ session }: JournalClientProps) {
   const resetForm = () => {
     setTicker(''); setDirection('long'); setTradeType('intraday');
     setBrokerForm('webull');
+    setFundedAccounts('1');
     setEntryPrice(''); setEntryDate(localDateStr());
     setExitPrice(''); setExitDate(''); setAmount(''); setContracts('');
     setEntryTimeForm(''); setExitTimeForm(''); setMoreExits([]); setAdds([]);
@@ -526,6 +530,7 @@ export default function JournalClient({ session }: JournalClientProps) {
     setDirection(trade.direction);
     setTradeType(trade.tradeType || (trade.holdingDays === 0 ? 'intraday' : 'swing'));
     setBrokerForm(trade.broker || 'webull');
+    setFundedAccounts(String(fundedAccountCount(trade.fundedAccounts)));
     setEntryPrice(trade.entryPrice.toString());
     setEntryDate(trade.entryDate.split('T')[0]);
     setExitPrice(trade.exitPrice?.toString() || '');
@@ -1091,8 +1096,13 @@ export default function JournalClient({ session }: JournalClientProps) {
                     </td>
                     <td className="px-4 lg:px-5 py-4 whitespace-nowrap text-right">
                       {trade.profitLoss !== null ? (
-                        <div className={`text-base font-semibold tabular-nums ${trade.profitLoss > 0 ? 'text-profit' : trade.profitLoss < 0 ? 'text-loss' : 'text-text-muted'}`}>
-                          {formatCurrency(trade.profitLoss)}
+                        <div>
+                          <div className={`text-base font-semibold tabular-nums ${trade.profitLoss > 0 ? 'text-profit' : trade.profitLoss < 0 ? 'text-loss' : 'text-text-muted'}`}>
+                            {formatCurrency(trade.profitLoss)}
+                          </div>
+                          {fundedAccountCount(trade.fundedAccounts) > 1 && (
+                            <div className="text-xs text-text-muted tabular-nums">×{fundedAccountCount(trade.fundedAccounts)} copy · {formatCurrency(scaledPnl(trade.profitLoss, trade.fundedAccounts))}</div>
+                          )}
                         </div>
                       ) : <div className="text-base text-text-muted">—</div>}
                     </td>
@@ -1209,7 +1219,7 @@ export default function JournalClient({ session }: JournalClientProps) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-sm font-semibold text-text-secondary mb-2">Entry Price *</label>
                   <input type="number" step="0.01" value={entryPrice} onChange={(e) => setEntryPrice(e.target.value)} placeholder="150.00"
@@ -1229,6 +1239,12 @@ export default function JournalClient({ session }: JournalClientProps) {
                     <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1000"
                       className="w-full px-4 py-3 bg-surface-2 border border-border rounded-xl text-text-primary text-base placeholder-text-muted focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent" required />
                   )}
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-text-secondary mb-2">Funded accounts</label>
+                  <input type="number" min="1" max="99" step="1" value={fundedAccounts} onChange={(e) => setFundedAccounts(e.target.value)}
+                    className="w-full px-4 py-3 bg-surface-2 border border-border rounded-xl text-text-primary text-base focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent" />
+                  <p className="text-xs text-text-muted mt-1">1 is this trade alone. A higher count is the same trade copied across funded accounts.</p>
                 </div>
               </div>
 

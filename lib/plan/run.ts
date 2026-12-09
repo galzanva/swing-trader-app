@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db/prisma';
-import { buildEsGex, liveEsQuote } from './es-report';
-import { applyLast, EsGexReport, formatReport } from './es-format';
+import { buildEsGex } from './es-report';
+import { EsGexReport } from './es-format';
 import {
   bandsFor,
   materialLevels,
@@ -150,27 +150,8 @@ export async function runPlan(userId: string, tickerRaw: string): Promise<PlanVi
 }
 
 async function saveEsGex(userId: string): Promise<PlanView> {
-  try {
-    const { report, contract } = await buildEsGex(userId, { allExpirations: false });
-    return persistEs(userId, report, contract);
-  } catch (error) {
-    if (!(error instanceof PlanSourceError) || !error.message.includes('CME settlement')) throw error;
-    const refreshed = await refreshSavedQuote(userId);
-    if (!refreshed) throw error;
-    return refreshed;
-  }
-}
-
-async function refreshSavedQuote(userId: string): Promise<PlanView | null> {
-  const current = await latestPlan(userId, 'ES');
-  const stored = current?.report as unknown as EsGexReport | undefined;
-  if (!current || !stored?.text || !Array.isArray(stored.levels)) return null;
-  const live = await liveEsQuote(userId);
-  if (!live) return null;
-  const moved = applyLast(stored, live.esLast);
-  const report = { ...moved, vix: live.vix, priceTime: live.priceTime, text: '' };
-  report.text = formatReport(report);
-  return persistEs(userId, report, current.contract);
+  const { report, contract } = await buildEsGex(userId, { allExpirations: false });
+  return persistEs(userId, report, contract);
 }
 
 async function persistEs(userId: string, report: EsGexReport, contract: string | null): Promise<PlanView> {
