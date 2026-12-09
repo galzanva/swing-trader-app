@@ -14,7 +14,7 @@ interface BucketStats {
   totalPL: number;
   avgPL: number;
   avgReturn: number;
-  profitFactor: number;
+  profitFactor: number | null;
   avgR: number | null;
   totalR: number | null;
 }
@@ -48,6 +48,16 @@ interface Reports {
 
 const fmt = (n: number) => n >= 0 ? `+$${n.toFixed(2)}` : `-$${Math.abs(n).toFixed(2)}`;
 const fmtPct = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+
+function factorText(factor: number | null, wins: number, losses: number) {
+  if (factor == null) return wins > 0 && losses === 0 ? '∞' : '—';
+  return factor.toFixed(2);
+}
+
+function factorRank(row: BucketStats) {
+  if (row.profitFactor == null) return row.wins > 0 && row.losses === 0 ? 9999 : -1;
+  return row.profitFactor;
+}
 const plColor = (n: number) => n > 0 ? 'text-profit' : n < 0 ? 'text-loss' : 'text-text-secondary';
 
 type SortDir = 'asc' | 'desc';
@@ -91,8 +101,8 @@ function ReportTable({ title, data, showR = false }: {
         av = a.avgR ?? -Infinity;
         bv = b.avgR ?? -Infinity;
       } else if (sortCol === 'profitFactor') {
-        av = isFinite(a.profitFactor) ? a.profitFactor : 9999;
-        bv = isFinite(b.profitFactor) ? b.profitFactor : 9999;
+        av = factorRank(a);
+        bv = factorRank(b);
       } else {
         av = a[sortCol];
         bv = b[sortCol];
@@ -151,7 +161,7 @@ function ReportTable({ title, data, showR = false }: {
                 </td>
                 <td className={`px-5 lg:px-6 py-4 text-right font-semibold tabular-nums ${plColor(row.totalPL)}`}>{fmt(row.totalPL)}</td>
                 <td className={`px-5 lg:px-6 py-4 text-right tabular-nums ${plColor(row.avgPL)}`}>{fmt(row.avgPL)}</td>
-                <td className={`px-5 lg:px-6 py-4 text-right tabular-nums ${(row.profitFactor ?? 0) >= 1 ? 'text-profit' : 'text-loss'}`}>{row.profitFactor === Infinity ? '∞' : row.profitFactor?.toFixed(2) ?? '0'}</td>
+                <td className={`px-5 lg:px-6 py-4 text-right tabular-nums ${factorRank(row) >= 1 ? 'text-profit' : 'text-loss'}`}>{factorText(row.profitFactor, row.wins, row.losses)}</td>
                 {showR && (
                   <td className={`px-5 lg:px-6 py-4 text-right tabular-nums ${row.avgR !== null ? plColor(row.avgR) : 'text-text-muted'}`}>
                     {row.avgR !== null ? `${row.avgR.toFixed(2)}R` : '—'}
@@ -373,7 +383,7 @@ export default function AnalyticsClient() {
             <StatCard label="Total P/L" value={fmt(o.totalPL)} color={plColor(o.totalPL)} />
             <StatCard label="Win Rate" value={`${o.winRate}%`} sub={`${o.wins}W / ${o.losses}L`} color={o.winRate >= 50 ? 'text-profit' : 'text-loss'} />
             <StatCard label="Avg P/L" value={fmt(o.avgPL)} color={plColor(o.avgPL)} />
-            <StatCard label="Profit Factor" value={o.profitFactor === Infinity ? '∞' : o.profitFactor?.toFixed(2) ?? '0'} color={(o.profitFactor ?? 0) >= 1 ? 'text-profit' : 'text-loss'} />
+            <StatCard label="Profit Factor" value={factorText(o.profitFactor, o.wins, o.losses)} color={factorRank(o) >= 1 ? 'text-profit' : 'text-loss'} />
             <StatCard label="Total Trades" value={`${o.trades}`} sub={`${reports.intraday.trades} day / ${reports.swing.trades} swing`} />
           </div>
 

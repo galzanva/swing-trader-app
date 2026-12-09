@@ -11,7 +11,7 @@ import { formatJournalStoredDate } from '@/lib/trade-dates';
 import { entryClockLine, entryPriceLine, exitPriceLine, latestExitClock, parseJournalFills, type JournalFill } from '@/lib/journal-fills';
 import { formatPointMove, futuresPointMove, isFuturesTrade } from '@/lib/futures-trade';
 import { isFuturesTicker, pointValue } from '@/lib/journal-paste-import';
-import { fundedAccountCount, scaledPnl } from '@/lib/copy-accounts';
+import { fundedAccountCount } from '@/lib/copy-accounts';
 
 interface Summary {
   totalTrades: number;
@@ -1101,7 +1101,7 @@ export default function JournalClient({ session }: JournalClientProps) {
                             {formatCurrency(trade.profitLoss)}
                           </div>
                           {fundedAccountCount(trade.fundedAccounts) > 1 && (
-                            <div className="text-xs text-text-muted tabular-nums">×{fundedAccountCount(trade.fundedAccounts)} copy · {formatCurrency(scaledPnl(trade.profitLoss, trade.fundedAccounts))}</div>
+                            <div className="text-xs text-text-muted tabular-nums">×{fundedAccountCount(trade.fundedAccounts)} copy</div>
                           )}
                         </div>
                       ) : <div className="text-base text-text-muted">—</div>}

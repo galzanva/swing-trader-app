@@ -8,7 +8,7 @@ import { WinRateRing } from '@/app/components/charts';
 import { formatJournalDateShort, todayInTimezone } from '@/lib/trade-dates';
 import { entryClockLine, entryPriceLine, exitPriceLine } from '@/lib/journal-fills';
 import { formatPointMove, futuresPointMove, isFuturesTrade } from '@/lib/futures-trade';
-import { fundedAccountCount, scaledPnl } from '@/lib/copy-accounts';
+import { fundedAccountCount } from '@/lib/copy-accounts';
 import PlaybookDiscipline from '@/app/playbook/playbook-discipline';
 import SessionSummary from '@/app/session-notes/session-summary';
 
@@ -17,7 +17,7 @@ interface Stats {
   winRate: number;
   totalPL: number;
   avgReturn: number;
-  profitFactor: number;
+  profitFactor: number | null;
   avgPL: number;
   wins: number;
   losses: number;
@@ -25,8 +25,8 @@ interface Stats {
   avgLoss: number;
   accountPL: number;
   copyTraded: boolean;
-  largestWin: { ticker: string; pnl: number; accountPnl: number; accounts: number; returnPct: number; date: string } | null;
-  largestLoss: { ticker: string; pnl: number; accountPnl: number; accounts: number; returnPct: number; date: string } | null;
+  largestWin: { ticker: string; pnl: number; accounts: number; returnPct: number; date: string } | null;
+  largestLoss: { ticker: string; pnl: number; accounts: number; returnPct: number; date: string } | null;
 }
 
 interface DailyBreakdown { date: string; pnl: number; accountPnl: number; trades: number; copy: boolean; }
@@ -54,16 +54,14 @@ interface RecentTrade {
 }
 
 const fmt = (n: number) => {
-  const abs = Math.abs(n);
-  const s = abs >= 1000 ? `$${(abs / 1000).toFixed(1)}k` : `$${abs.toFixed(2)}`;
-  return n >= 0 ? `+${s}` : `-${s}`;
+  const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return n >= 0 ? `+$${abs}` : `-$${abs}`;
 };
 
-const fmtShort = (n: number) => {
-  const abs = Math.abs(n);
-  if (abs >= 1000) return n >= 0 ? `+$${(abs / 1000).toFixed(1)}k` : `-$${(abs / 1000).toFixed(1)}k`;
-  return n >= 0 ? `+$${abs.toFixed(0)}` : `-$${abs.toFixed(0)}`;
-};
+function factorText(factor: number | null, wins: number, losses: number) {
+  if (factor == null) return wins > 0 && losses === 0 ? '∞' : '0.00';
+  return factor.toFixed(2);
+}
 
 export default function DashboardNewClient({ session }: { session: Session }) {
   const firstName = session.user?.name?.split(' ')[0] || 'Trader';
@@ -189,11 +187,11 @@ export default function DashboardNewClient({ session }: { session: Session }) {
               </div>
               {d.trades > 0 ? (
                 <>
-                  <div className={`text-lg lg:text-xl font-bold tabular-nums ${d.pnl >= 0 ? 'text-profit' : 'text-loss'}`}>
-                    {fmtShort(d.pnl)}
+                  <div className={`text-base lg:text-lg font-bold tabular-nums ${d.pnl >= 0 ? 'text-profit' : 'text-loss'}`}>
+                    {fmt(d.pnl)}
                   </div>
                   {d.copy && (
-                    <div className="text-[11px] leading-tight text-text-muted tabular-nums">1 acct {fmtShort(d.accountPnl)}</div>
+                    <div className="text-[11px] leading-tight text-text-muted tabular-nums">1 acct {fmt(d.accountPnl)}</div>
                   )}
                   <div className="text-sm text-text-muted">{d.trades} trade{d.trades !== 1 ? 's' : ''}{d.copy ? ' · copy' : ''}</div>
                 </>
@@ -218,7 +216,7 @@ export default function DashboardNewClient({ session }: { session: Session }) {
           hint={stats.copyTraded ? `1 account ${fmt(stats.accountPL)}` : undefined}
           variant={stats.totalPL >= 0 ? 'profit' : 'loss'}
         />
-        <StatCard label="Profit Factor" value={stats.profitFactor === Infinity ? '∞' : stats.profitFactor?.toFixed(2) ?? '0'} variant={stats.profitFactor >= 1 ? 'profit' : 'loss'} />
+        <StatCard label="Profit Factor" value={factorText(stats.profitFactor, stats.wins, stats.losses)} variant={(stats.profitFactor ?? (stats.wins > 0 && stats.losses === 0 ? Infinity : 0)) >= 1 ? 'profit' : 'loss'} />
         <StatCard label="Avg P/L" value={fmt(stats.avgPL)} variant={stats.avgPL >= 0 ? 'profit' : 'loss'} />
       </div>
 
@@ -280,7 +278,7 @@ export default function DashboardNewClient({ session }: { session: Session }) {
               <div className="text-xl text-text-primary mt-3 font-semibold">{stats.largestWin.ticker}</div>
               <div className="text-base text-text-muted mt-2">{stats.largestWin.date} · {stats.largestWin.returnPct > 0 ? '+' : ''}{stats.largestWin.returnPct}%</div>
               {stats.largestWin.accounts > 1 && (
-                <div className="text-sm text-text-muted mt-1">1 account {fmt(stats.largestWin.accountPnl)} · ×{stats.largestWin.accounts} copy</div>
+                <div className="text-sm text-text-muted mt-1">×{stats.largestWin.accounts} copy · 1 account</div>
               )}
             </>
           ) : (
@@ -297,7 +295,7 @@ export default function DashboardNewClient({ session }: { session: Session }) {
               <div className="text-xl text-text-primary mt-3 font-semibold">{stats.largestLoss.ticker}</div>
               <div className="text-base text-text-muted mt-2">{stats.largestLoss.date} · {stats.largestLoss.returnPct}%</div>
               {stats.largestLoss.accounts > 1 && (
-                <div className="text-sm text-text-muted mt-1">1 account {fmt(stats.largestLoss.accountPnl)} · ×{stats.largestLoss.accounts} copy</div>
+                <div className="text-sm text-text-muted mt-1">×{stats.largestLoss.accounts} copy · 1 account</div>
               )}
             </>
           ) : (
@@ -380,13 +378,11 @@ export default function DashboardNewClient({ session }: { session: Session }) {
                     <td className="px-6 lg:px-8 py-5 text-right">
                       {t.profitLoss !== null ? (
                         <>
-                          <div className={`text-lg font-semibold tabular-nums ${
-                            (fundedAccountCount(t.fundedAccounts) > 1 ? scaledPnl(t.profitLoss, t.fundedAccounts) : t.profitLoss) >= 0 ? 'text-profit' : 'text-loss'
-                          }`}>
-                            {fmt(fundedAccountCount(t.fundedAccounts) > 1 ? scaledPnl(t.profitLoss, t.fundedAccounts) : t.profitLoss)}
+                          <div className={`text-lg font-semibold tabular-nums ${t.profitLoss >= 0 ? 'text-profit' : 'text-loss'}`}>
+                            {fmt(t.profitLoss)}
                           </div>
                           {fundedAccountCount(t.fundedAccounts) > 1 && (
-                            <div className="text-xs text-text-muted tabular-nums">1 account {fmt(t.profitLoss)} · ×{fundedAccountCount(t.fundedAccounts)}</div>
+                            <div className="text-xs text-text-muted">×{fundedAccountCount(t.fundedAccounts)} copy</div>
                           )}
                         </>
                       ) : <div className="text-lg text-text-muted">—</div>}

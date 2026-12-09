@@ -74,23 +74,24 @@ export async function GET(request: NextRequest) {
     const wins = closedTrades.filter(t => (t.profitLoss ?? 0) > 0);
     const losses = closedTrades.filter(t => (t.profitLoss ?? 0) < 0);
     const winRate = totalTrades > 0 ? Math.round((wins.length / totalTrades) * 100) : 0;
+    const one = (t: { profitLoss: number | null }) => t.profitLoss ?? 0;
     const dollars = (t: { profitLoss: number | null; fundedAccounts: number }) => scaledPnl(t.profitLoss, t.fundedAccounts);
-    const accountPL = closedTrades.reduce((s, t) => s + (t.profitLoss ?? 0), 0);
+    const accountPL = closedTrades.reduce((s, t) => s + one(t), 0);
     const totalPL = closedTrades.reduce((s, t) => s + dollars(t), 0);
     const copyTraded = closedTrades.some(t => fundedAccountCount(t.fundedAccounts) > 1);
     const avgReturn = totalTrades > 0
       ? closedTrades.reduce((s, t) => s + (t.returnPct ?? 0), 0) / totalTrades
       : 0;
-    const avgPL = totalTrades > 0 ? totalPL / totalTrades : 0;
+    const avgPL = totalTrades > 0 ? accountPL / totalTrades : 0;
 
-    const grossProfit = closedTrades.reduce((s, t) => s + (dollars(t) > 0 ? dollars(t) : 0), 0);
-    const grossLoss = Math.abs(closedTrades.reduce((s, t) => s + (dollars(t) < 0 ? dollars(t) : 0), 0));
+    const grossProfit = closedTrades.reduce((s, t) => s + (one(t) > 0 ? one(t) : 0), 0);
+    const grossLoss = Math.abs(closedTrades.reduce((s, t) => s + (one(t) < 0 ? one(t) : 0), 0));
     const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? Infinity : 0);
 
-    const avgWin = wins.length > 0 ? wins.reduce((s, t) => s + dollars(t), 0) / wins.length : 0;
-    const avgLoss = losses.length > 0 ? losses.reduce((s, t) => s + dollars(t), 0) / losses.length : 0;
+    const avgWin = wins.length > 0 ? wins.reduce((s, t) => s + one(t), 0) / wins.length : 0;
+    const avgLoss = losses.length > 0 ? losses.reduce((s, t) => s + one(t), 0) / losses.length : 0;
 
-    const sortedByPL = [...closedTrades].sort((a, b) => dollars(b) - dollars(a));
+    const sortedByPL = [...closedTrades].sort((a, b) => one(b) - one(a));
     const largestWin = sortedByPL.length > 0 ? sortedByPL[0] : null;
     const largestLoss = sortedByPL.length > 0 ? sortedByPL[sortedByPL.length - 1] : null;
 
@@ -116,8 +117,7 @@ export async function GET(request: NextRequest) {
 
     const extreme = (trade: typeof largestWin) => trade ? {
       ticker: trade.ticker,
-      pnl: Math.round(dollars(trade) * 100) / 100,
-      accountPnl: Math.round((trade.profitLoss ?? 0) * 100) / 100,
+      pnl: Math.round(one(trade) * 100) / 100,
       accounts: fundedAccountCount(trade.fundedAccounts),
       returnPct: Math.round((trade.returnPct ?? 0) * 100) / 100,
       date: journalStoredYmd(trade.entryDate),
@@ -132,7 +132,7 @@ export async function GET(request: NextRequest) {
         accountPL: Math.round(accountPL * 100) / 100,
         copyTraded,
         avgReturn: Math.round(avgReturn * 100) / 100,
-        profitFactor: isFinite(profitFactor) ? Math.round(profitFactor * 100) / 100 : profitFactor,
+        profitFactor: isFinite(profitFactor) ? Math.round(profitFactor * 100) / 100 : null,
         avgPL: Math.round(avgPL * 100) / 100,
         wins: wins.length,
         losses: losses.length,
