@@ -15,6 +15,7 @@ import {
 import { parseJournalFills } from '@/lib/journal-fills';
 import { fetchYahooDailyBars } from '@/lib/journal-yahoo';
 import { isFuturesTicker } from '@/lib/journal-paste-import';
+import { fundedAccountCount } from '@/lib/copy-accounts';
 import { resolveStrategySelection, strategyLabel, syncTradeStrategies } from '@/lib/trade-strategies';
 import { Prisma } from '@prisma/client';
 
@@ -41,6 +42,7 @@ interface TradeInput {
   isOpen?: boolean;
   exitReason?: 'hit_target' | 'stopped_out' | 'manual_exit' | 'time_exit';
   broker?: string;
+  fundedAccounts?: number;
 }
 
 export async function POST(request: NextRequest) {
@@ -273,6 +275,7 @@ export async function POST(request: NextRequest) {
       isOpen,
       exitReason: body.exitReason ?? null,
       broker: body.broker ?? 'webull',
+      fundedAccounts: fundedAccountCount(body.fundedAccounts),
       returnPct,
       holdingDays,
       profitLoss,

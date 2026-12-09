@@ -14,6 +14,7 @@ import {
   tradesFromLlmJson,
   type ParseResult,
 } from '@/lib/journal-paste-import';
+import { pastedAccountCount } from '@/lib/copy-accounts';
 import { todayInTimezone } from '@/lib/trade-dates';
 
 export async function POST(request: NextRequest) {
@@ -94,7 +95,10 @@ export async function POST(request: NextRequest) {
     result = shiftAsiaListedOnTradingDay(applyUndatedFallback(result, text, today));
 
     const broker = result.inferredBroker || defaultBroker;
-    result.trades = applyStrategyAndBroker(result.trades, strategies, broker);
+    result.trades = applyStrategyAndBroker(result.trades, strategies, broker).map((trade) => ({
+      ...trade,
+      fundedAccounts: pastedAccountCount(trade.notes, text, trade.fundedAccounts),
+    }));
 
     const fingerprints = result.trades.map(pasteFingerprint);
     const existing = fingerprints.length

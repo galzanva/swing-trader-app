@@ -8,6 +8,7 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db/prisma';
 import { journalStoredYmd } from '@/lib/trade-dates';
+import { fundedAccountCount, scaledPnl } from '@/lib/copy-accounts';
 
 export async function GET(request: NextRequest) {
   try {
@@ -54,21 +55,24 @@ export async function GET(request: NextRequest) {
         entryDate: true,
         profitLoss: true,
         returnPct: true,
+        fundedAccounts: true,
       },
       orderBy: { entryDate: 'asc' },
     });
 
     // Aggregate by day
-    const dayMap = new Map<string, { pnl: number; trades: number; wins: number; losses: number }>();
+    const dayMap = new Map<string, { pnl: number; accountPnl: number; trades: number; wins: number; losses: number; copy: boolean }>();
 
     for (const t of trades) {
       const day = journalStoredYmd(t.entryDate);
       if (!dayMap.has(day)) {
-        dayMap.set(day, { pnl: 0, trades: 0, wins: 0, losses: 0 });
+        dayMap.set(day, { pnl: 0, accountPnl: 0, trades: 0, wins: 0, losses: 0, copy: false });
       }
       const d = dayMap.get(day)!;
-      d.pnl += t.profitLoss ?? 0;
+      d.pnl += scaledPnl(t.profitLoss, t.fundedAccounts);
+      d.accountPnl += t.profitLoss ?? 0;
       d.trades++;
+      if (fundedAccountCount(t.fundedAccounts) > 1) d.copy = true;
       if ((t.profitLoss ?? 0) > 0) d.wins++;
       else if ((t.profitLoss ?? 0) < 0) d.losses++;
     }
@@ -76,15 +80,17 @@ export async function GET(request: NextRequest) {
     const days = [...dayMap.entries()].map(([date, stats]) => ({
       date,
       pnl: Math.round(stats.pnl * 100) / 100,
+      accountPnl: Math.round(stats.accountPnl * 100) / 100,
       trades: stats.trades,
       wins: stats.wins,
       losses: stats.losses,
+      copy: stats.copy,
       winRate: stats.trades > 0 ? Math.round((stats.wins / stats.trades) * 100) : 0,
     }));
 
-    // Summary only for days within the actual month
     const monthDays = days.filter(d => d.date.startsWith(monthParam));
     const totalPL = monthDays.reduce((s, d) => s + d.pnl, 0);
+    const accountPL = monthDays.reduce((s, d) => s + d.accountPnl, 0);
     const totalTrades = monthDays.reduce((s, d) => s + d.trades, 0);
     const tradingDays = monthDays.length;
 
@@ -94,6 +100,8 @@ export async function GET(request: NextRequest) {
       days,
       summary: {
         totalPL: Math.round(totalPL * 100) / 100,
+        accountPL: Math.round(accountPL * 100) / 100,
+        copy: monthDays.some(d => d.copy),
         totalTrades,
         tradingDays,
         greenDays: monthDays.filter(d => d.pnl > 0).length,

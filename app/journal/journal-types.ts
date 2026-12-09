@@ -32,6 +32,7 @@ export interface Trade {
   analysisReportId: string | null;
   source: string;
   broker: string;
+  fundedAccounts?: number;
   externalOrderId: string | null;
   createdAt: string;
   updatedAt: string;

@@ -61,6 +61,7 @@ export interface EsGexReport {
     overnightLow: number | null;
     overnightVwap: number | null;
   };
+  selfCheck?: string;
   text: string;
 }
 
@@ -75,6 +76,7 @@ function px(value: number | null, digits = 2): string {
 
 export function formatReport(report: Omit<EsGexReport, 'text'>): string {
   const lines = [
+    ...(report.selfCheck ? [report.selfCheck, ''] : []),
     ...(report.proxy ? ['SPY PROXY'] : []),
     field('BOOK', report.book),
     field('CHAIN_TIME', report.chainTime),

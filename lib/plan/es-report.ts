@@ -68,8 +68,8 @@ function nyParts(ms: number) {
 }
 
 function stamp(value: unknown): string {
-  const ms = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
-  if (!Number.isFinite(ms) || ms <= 0) return 'MISSING';
+  const ms = epochMs(value);
+  if (ms == null || ms <= 0) return 'MISSING';
   return nyParts(ms).stamp;
 }
 
@@ -305,15 +305,6 @@ function timeDate(value: unknown): string | null {
   return nyParts(ms).date;
 }
 
-function assertFreshChain(quoteTime: unknown, now: number) {
-  const ms = epochMs(quoteTime);
-  if (ms == null) throw new PlanSourceError('Schwab did not return a chain quote time. The chain was not used.');
-  const ageMin = (now - ms) / 60000;
-  if (ageMin > 15) {
-    throw new PlanSourceError(`CHAIN_TIME ${stamp(ms)} is ${Math.round(ageMin)} minutes old. A chain older than 15 minutes was not used.`);
-  }
-}
-
 function rolledClose(quote: any, session: string, liveField: 'last' | 'regular'): { price: number; source: string; date: string } | null {
   const tradeDate = timeDate(liveField === 'regular' ? quote?.regular?.regularMarketTradeTime : quote?.tradeTime);
   const live = positive(liveField === 'regular' ? quote?.regular?.regularMarketLastPrice : quote?.lastPrice);
@@ -326,9 +317,16 @@ function rolledClose(quote: any, session: string, liveField: 'last' | 'regular')
     return { price: live, source: 'regular.regularMarketLastPrice', date: tradeDate };
   }
   if (tradeDate && tradeDate > session && close != null) {
-    return { price: close, source: 'quote.closePrice', date: session };
+    return { price: close, source: 'quote.closePrice', date: previousWeekday(tradeDate) };
   }
   return null;
+}
+
+function selfCheck(rows: { label: string; pass: boolean; detail: string }[]): { ok: boolean; text: string } {
+  return {
+    ok: rows.every((row) => row.pass),
+    text: ['SELF_CHECK', ...rows.map((row) => `${row.label.padEnd(18)}${row.pass ? 'PASS' : 'FAIL'}  ${row.detail}`)].join('\n'),
+  };
 }
 
 function sessionQuote(node: any, session: string): { es: { price: number; source: string; date: string }; spx: { price: number; source: string; date: string }; spy: { price: number; source: string; date: string } } | null {
@@ -358,48 +356,6 @@ function spxOiReason(book: { chainStatus: string; roots: Set<string>; oiSum: num
   return 'ok';
 }
 
-async function emptySpx(userId: string, oiSum: number, oiMax: number): Promise<never> {
-  const params = {
-    symbol: '$SPX',
-    contractType: 'ALL',
-    strategy: 'SINGLE',
-    includeUnderlyingQuote: 'true',
-    fromDate: '2026-12-18',
-    toDate: '2026-12-18',
-    strike: '7300',
-  };
-  const response = await getJson(userId, '/chains', params);
-  const raw = rawAtStrike(response.body, 7300);
-  const lines = [
-    'SPX open interest is 0. SPY was not used.',
-    `OI_SUM ${oiSum}`,
-    `OI_MAX ${oiMax}`,
-    `REQUEST ${Object.entries(params).map(([key, value]) => `${key}=${value}`).join(' ')}`,
-    'RAW',
-    JSON.stringify(raw.length ? raw : {
-      status: response.body?.status ?? response.status,
-      quoteTime: response.body?.underlying?.quoteTime ?? null,
-      note: '7300 call and put were not in the response',
-    }, null, 2),
-  ];
-  throw new PlanSourceError(lines.join('\n'));
-}
-
-function rawAtStrike(body: any, strike: number): unknown[] {
-  const found: unknown[] = [];
-  for (const map of [body?.callExpDateMap, body?.putExpDateMap]) {
-    if (!map || typeof map !== 'object') continue;
-    for (const strikes of Object.values(map as Record<string, any>)) {
-      if (!strikes || typeof strikes !== 'object') continue;
-      for (const [key, rows] of Object.entries(strikes as Record<string, any>)) {
-        if (Math.abs(Number(key) - strike) > 0.01) continue;
-        found.push(rows);
-      }
-    }
-  }
-  return found;
-}
-
 export async function buildEsGex(userId: string, options: { allExpirations: boolean; proxy?: boolean }): Promise<{ report: EsGexReport; contract: string | null }> {
   const today = nyDate();
   const opex = nextMonthlyOpex(today);
@@ -407,19 +363,22 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
   const zeroDte = nyParts(now).minutes >= 16 * 60 ? nextWeekday(today) : today;
   const spxDates = await expirationDates(userId, '$SPX', zeroDte, opex, options.allExpirations);
   const spxBook = await readBook(userId, '$SPX', spxDates, now);
-  assertFreshChain(spxBook.chainTime, now);
   let book = spxBook;
   let proxy = false;
+  let bookFail: string | null = null;
   if (book.oiSum <= 0 || book.oiMax <= 0) {
-    if (!options.proxy) await emptySpx(userId, book.oiSum, book.oiMax);
-    const spyDates = await expirationDates(userId, 'SPY', zeroDte, opex, options.allExpirations);
-    const spy = await readBook(userId, 'SPY', spyDates, now);
-    assertFreshChain(spy.chainTime, now);
-    if (spy.oiSum <= 0 || spy.oiMax <= 0) {
-      throw new PlanSourceError('SPX open interest is 0 and the SPY proxy chain is empty.');
+    if (!options.proxy) {
+      bookFail = 'SPX open interest is 0. SPY was not used.';
+    } else {
+      const spyDates = await expirationDates(userId, 'SPY', zeroDte, opex, options.allExpirations);
+      const spy = await readBook(userId, 'SPY', spyDates, now);
+      if (spy.oiSum <= 0 || spy.oiMax <= 0) {
+        bookFail = 'SPX open interest is 0 and the SPY proxy chain is empty.';
+      } else {
+        book = spy;
+        proxy = true;
+      }
     }
-    book = spy;
-    proxy = true;
   }
   const bookName = proxy ? 'SPY' as const : 'SPX' as const;
   const contracts = book.contracts.filter((contract) => contract.expiration >= zeroDte);
@@ -436,15 +395,39 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
   const settleMs = epochMs(esNode?.quote?.settleTime);
   const settleDate = settleMs == null ? null : nyParts(settleMs).date;
   const settlePrice = positive(esNode?.reference?.futureSettlementPrice);
-  if (settlePrice == null || settleDate == null) {
-    throw new PlanSourceError('Schwab did not return quote.settleTime for the CME settlement.');
-  }
-  if (settleDate !== sessionDate) {
-    throw new PlanSourceError(`Schwab settlement ${settlePrice} is dated ${settleDate} from quote.settleTime, not the last completed session ${sessionDate}.`);
-  }
+  const spxClose = rolledClose(spxNode?.quote, sessionDate, 'last');
+  const chainMs = epochMs(book.chainTime);
+  const ageMin = chainMs == null ? null : (now - chainMs) / 60000;
+  const chainPass = ageMin != null && ageMin <= 15 && ageMin >= -2;
+  const settlePass = settlePrice != null && settleDate === sessionDate;
+  const spxPass = spxClose != null && settleDate != null && spxClose.date === settleDate;
+  const bookPass = bookFail == null && (!proxy || options.proxy === true);
+  const checked = selfCheck([
+    {
+      label: 'CHAIN_TIME',
+      pass: chainPass,
+      detail: chainMs == null || ageMin == null ? 'MISSING' : `${stamp(chainMs)} age ${Math.max(0, Math.round(ageMin))} min`,
+    },
+    {
+      label: 'ES_SETTLE_DATE',
+      pass: settlePass,
+      detail: settlePrice == null || settleDate == null ? `MISSING expected ${sessionDate}` : `${settleDate} ${settlePrice.toFixed(2)} expected ${sessionDate}`,
+    },
+    {
+      label: 'SPX_CLOSE_DATE',
+      pass: spxPass,
+      detail: spxClose == null ? `MISSING expected ${settleDate ?? sessionDate}` : `${spxClose.date} ${spxClose.price.toFixed(2)} expected ${settleDate ?? sessionDate}`,
+    },
+    {
+      label: 'BOOK',
+      pass: bookPass,
+      detail: bookFail ?? (proxy ? 'SPY PROXY' : 'SPX'),
+    },
+  ]);
+  if (!checked.ok) throw new PlanSourceError(checked.text);
   const session = sessionQuote({ es: esNode, spx: spxNode, spy: spyNode }, sessionDate);
   if (!Number.isFinite(esLast) || !session) {
-    throw new PlanSourceError(`Schwab did not return the ${sessionDate} CME settlement and cash closes.`);
+    throw new PlanSourceError(`${checked.text}\n\nSchwab did not return the ${sessionDate} CME settlement and cash closes.`);
   }
   const esPriorSettle = roundQuarter(session.es.price);
   const spxPriorClose = session.spx.price;
@@ -488,6 +471,7 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
     material: level.material,
   }));
   const report: Omit<EsGexReport, 'text'> = {
+    selfCheck: checked.text,
     book: bookName,
     proxy,
     chainTime: stamp(book.chainTime),

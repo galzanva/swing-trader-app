@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db/prisma';
 import { finalizeTrade, pasteFingerprint } from '@/lib/journal-paste-import';
+import { fundedAccountCount } from '@/lib/copy-accounts';
 import { syncTradeStrategies } from '@/lib/trade-strategies';
 
 export async function POST(request: NextRequest) {
@@ -55,6 +56,7 @@ export async function POST(request: NextRequest) {
           notes: raw.notes || null,
           exitReason: raw.exitReason || null,
           broker: raw.broker || defaultBroker,
+          fundedAccounts: fundedAccountCount(raw.fundedAccounts),
         }, defaultBroker);
 
         if (!trade.ticker || !trade.entryPrice || !trade.entryDate) {
@@ -99,6 +101,7 @@ export async function POST(request: NextRequest) {
             profitLoss: trade.profitLoss,
             source: 'manual',
             broker: trade.broker,
+            fundedAccounts: trade.fundedAccounts,
             filledQty: trade.qty,
             instrumentType: trade.instrumentType,
             externalOrderId,

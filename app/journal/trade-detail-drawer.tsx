@@ -5,6 +5,7 @@ import type { Trade, TradeDetail, OHLCBar } from './journal-types';
 import { formatJournalStoredDate, nyseCalendarDateString } from '@/lib/trade-dates';
 import { addSequence, exitSequence } from '@/lib/journal-fills';
 import { formatPointMove, futuresPointMove, isFuturesTrade } from '@/lib/futures-trade';
+import { fundedAccountCount, scaledPnl } from '@/lib/copy-accounts';
 import TradeChartModal from './trade-chart-modal';
 import TradeScreenshots from './trade-screenshots';
 
@@ -324,6 +325,11 @@ export default function TradeDetailDrawer({ tradeId, onClose, onEdit, onDelete }
                 >
                   {formatMoney(detail.profitLoss)}
                 </div>
+                {fundedAccountCount(detail.fundedAccounts) > 1 && (
+                  <div className="text-xs text-text-muted mt-1 tabular-nums">
+                    ×{fundedAccountCount(detail.fundedAccounts)} copy · {formatMoney(scaledPnl(detail.profitLoss, detail.fundedAccounts))} total
+                  </div>
+                )}
               </div>
               <div className="rounded-xl px-5 py-4 min-w-[120px] border border-border bg-surface-2">
                 <div className="text-xs uppercase tracking-wider text-text-muted font-medium">{isFuturesTrade(detail) ? 'Points' : 'Return'}</div>
