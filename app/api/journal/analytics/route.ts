@@ -17,7 +17,7 @@ interface BucketStats {
   totalPL: number;
   avgPL: number;
   avgReturn: number;
-  profitFactor: number;
+  profitFactor: number | null;
   avgR: number | null;
   totalR: number | null;
 }
@@ -52,7 +52,7 @@ function computeBucket(label: string, trades: any[]): BucketStats {
     totalPL: Math.round(totalPL * 100) / 100,
     avgPL: Math.round(avgPL * 100) / 100,
     avgReturn: Math.round(avgReturn * 100) / 100,
-    profitFactor: isFinite(profitFactor) ? Math.round(profitFactor * 100) / 100 : profitFactor,
+    profitFactor: isFinite(profitFactor) ? Math.round(profitFactor * 100) / 100 : null,
     avgR: avgR !== null ? Math.round(avgR * 100) / 100 : null,
     totalR: totalR !== null ? Math.round(totalR * 100) / 100 : null,
   };

@@ -275,7 +275,7 @@ export async function POST(request: NextRequest) {
       isOpen,
       exitReason: body.exitReason ?? null,
       broker: body.broker ?? 'webull',
-      fundedAccounts: fundedAccountCount(body.fundedAccounts),
+      ...(body.fundedAccounts == null && body.id ? {} : { fundedAccounts: fundedAccountCount(body.fundedAccounts) }),
       returnPct,
       holdingDays,
       profitLoss,

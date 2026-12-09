@@ -80,6 +80,7 @@ export async function GET(request: NextRequest) {
         rMultiple: true,
         holdingDays: true,
         profitLoss: true,
+        fundedAccounts: true,
         analysisReportId: true,
         source: true,
         broker: true,
