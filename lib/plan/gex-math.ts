@@ -47,6 +47,7 @@ export interface GexContract {
   strike: number;
   expiration: string;
   type: 'call' | 'put';
+  root: string;
   openInterest: number;
   gamma: number;
   iv: number;
