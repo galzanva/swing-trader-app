@@ -1,5 +1,5 @@
 import { refreshSchwabAccess, schwabAccessToken } from '@/lib/schwab/oauth';
-import { addCalendarDays, nextWeekday, nyDate, previousWeekday } from './dates';
+import { addCalendarDays, nextWeekday, nyDate, previousWeekday, weekday } from './dates';
 import { PlanSourceError } from './errors';
 import { EsGexReport, EsLevel, formatReport } from './es-format';
 import {
@@ -104,7 +104,7 @@ function contractsFromChain(body: any, now: number): GexContract[] {
         const expiryMs = row?.expirationDate ? Date.parse(row.expirationDate) : NaN;
         const years = Number.isFinite(expiryMs) ? (expiryMs - now) / YEAR_MS : 0;
         if (strike == null) continue;
-        contracts.push({ strike, expiration, type, openInterest, gamma, iv, years });
+        contracts.push({ strike, expiration, type, root: contractRoot(row), openInterest, gamma, iv, years });
       }
     }
   }
@@ -113,6 +113,65 @@ function contractsFromChain(body: any, now: number): GexContract[] {
 
 function openInterest(contracts: GexContract[]): number {
   return contracts.reduce((sum, contract) => sum + Math.max(0, contract.openInterest), 0);
+}
+
+const OCC_SYMBOL = /^([A-Z]+)(\d{6})([CP])(\d{8})$/;
+
+function contractRoot(row: any): string {
+  const named = String(row?.optionRoot || '').toUpperCase();
+  if (named) return named;
+  const match = OCC_SYMBOL.exec(String(row?.symbol || '').replace(/\s+/g, ''));
+  return match ? match[1] : '';
+}
+
+function oiKey(root: string, expiration: string, type: 'call' | 'put', strike: number): string {
+  return `${root}|${expiration}|${type}|${Math.round(strike * 1000)}`;
+}
+
+/** Schwab often returns SPX open interest as 0. Cboe's delayed chain is the same OCC figure. */
+async function cboeOpenInterest(): Promise<Map<string, number> | null> {
+  try {
+    const response = await fetch('https://cdn.cboe.com/api/global/delayed_quotes/options/_SPX.json', {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0',
+        Referer: 'https://www.cboe.com/',
+      },
+      cache: 'no-store',
+      redirect: 'follow',
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    const options = body?.data?.options;
+    if (!Array.isArray(options)) return null;
+    const table = new Map<string, number>();
+    for (const row of options) {
+      const match = OCC_SYMBOL.exec(String(row?.option || ''));
+      const interest = num(row?.open_interest);
+      if (!match || interest == null || interest <= 0) continue;
+      const ymd = match[2];
+      const expiration = `20${ymd.slice(0, 2)}-${ymd.slice(2, 4)}-${ymd.slice(4, 6)}`;
+      const type = match[3] === 'C' ? 'call' as const : 'put' as const;
+      table.set(oiKey(match[1], expiration, type, Number(match[4]) / 1000), interest);
+    }
+    return table.size ? table : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fillCboeOpenInterest(contracts: GexContract[]): Promise<boolean> {
+  const table = await cboeOpenInterest();
+  if (!table) return false;
+  let filled = 0;
+  for (const contract of contracts) {
+    if (contract.openInterest > 0 || !contract.root) continue;
+    const interest = table.get(oiKey(contract.root, contract.expiration, contract.type, contract.strike));
+    if (interest == null || interest <= 0) continue;
+    contract.openInterest = interest;
+    filled += 1;
+  }
+  return filled > 0;
 }
 
 function quoteNode(payload: any, symbol: string): any {
@@ -233,6 +292,7 @@ async function readBook(userId: string, symbol: string, dates: string[], now: nu
   let chainStatus = 'MISSING';
   let delayed: boolean | null = null;
   let sample: Record<string, unknown> | null = null;
+  let oiSource: 'schwab' | 'cboe' = 'schwab';
   for (const date of dates) {
     let response = await getJson(userId, '/chains', {
       symbol,
@@ -276,14 +336,24 @@ async function readBook(userId: string, symbol: string, dates: string[], now: nu
     if (parsed.length > 0) expiries.push(date);
     contracts.push(...parsed);
   }
+  if (symbol === '$SPX' && openInterest(contracts) <= 0 && await fillCboeOpenInterest(contracts)) {
+    oiSource = 'cboe';
+  }
   const oiSum = openInterest(contracts);
   const oiMax = contracts.reduce((max, contract) => Math.max(max, contract.openInterest), 0);
-  return { contracts, roots, chainTime, spot, priorClose, oiSum, oiMax, expirations: dates.length, expiries, chainStatus, delayed, sample };
+  return { contracts, roots, chainTime, spot, priorClose, oiSum, oiMax, expirations: dates.length, expiries, chainStatus, delayed, sample, oiSource };
 }
 
 function completedSession(now: number): string {
   const parts = nyParts(now);
   return parts.minutes >= 16 * 60 ? parts.date : previousWeekday(parts.date);
+}
+
+function cashSessionOpen(now: number): boolean {
+  const parts = nyParts(now);
+  const day = weekday(parts.date);
+  if (day === 0 || day === 6) return false;
+  return parts.minutes >= 9 * 60 + 30 && parts.minutes < ES_SETTLEMENT_MINUTE;
 }
 
 function epochMs(value: unknown): number | null {
@@ -329,19 +399,33 @@ function selfCheck(rows: { label: string; pass: boolean; detail: string }[]): { 
   };
 }
 
+const ES_SETTLEMENT_MINUTE = 16 * 60;
+
+/** CME equity-index settlement is 16:00 ET. An earlier settleTime is Schwab refreshing the prior settlement. */
+function esSettlement(quote: any, reference: any): { price: number; date: string; stamp: string; early: boolean } | null {
+  const price = positive(reference?.futureSettlementPrice);
+  const ms = epochMs(quote?.settleTime);
+  if (price == null || ms == null) return null;
+  const parts = nyParts(ms);
+  const early = parts.minutes < ES_SETTLEMENT_MINUTE;
+  return {
+    price,
+    date: early ? previousWeekday(parts.date) : parts.date,
+    stamp: parts.stamp,
+    early,
+  };
+}
+
 function sessionQuote(node: any, session: string): { es: { price: number; source: string; date: string }; spx: { price: number; source: string; date: string }; spy: { price: number; source: string; date: string } } | null {
-  const esQuote = node.es?.quote ?? {};
-  const esReference = node.es?.reference ?? {};
-  const esPrice = positive(esReference.futureSettlementPrice);
-  const esDate = timeDate(esQuote.settleTime);
+  const es = esSettlement(node.es?.quote, node.es?.reference);
   const spx = rolledClose(node.spx?.quote, session, 'last');
   const spy = rolledClose({
     closePrice: node.spy?.quote?.closePrice,
     regular: node.spy?.regular,
   }, session, 'regular');
-  if (esPrice == null || esDate !== session || !spx || !spy) return null;
+  if (es == null || es.date !== session || !spx || !spy) return null;
   return {
-    es: { price: esPrice, source: 'reference.futureSettlementPrice', date: esDate },
+    es: { price: es.price, source: 'reference.futureSettlementPrice', date: es.date },
     spx,
     spy,
   };
@@ -368,7 +452,7 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
   let bookFail: string | null = null;
   if (book.oiSum <= 0 || book.oiMax <= 0) {
     if (!options.proxy) {
-      bookFail = 'SPX open interest is 0. SPY was not used.';
+      bookFail = 'SPX open interest is 0. Schwab returned the chain with no open interest, so there is no SPX book to calculate. SPY was not used.';
     } else {
       const spyDates = await expirationDates(userId, 'SPY', zeroDte, opex, options.allExpirations);
       const spy = await readBook(userId, 'SPY', spyDates, now);
@@ -392,31 +476,41 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
   const es = priceOf(esNode);
   const esLast = roundQuarter(es.last ?? es.close ?? NaN);
   const sessionDate = completedSession(now);
-  const settleMs = epochMs(esNode?.quote?.settleTime);
-  const settleDate = settleMs == null ? null : nyParts(settleMs).date;
-  const settlePrice = positive(esNode?.reference?.futureSettlementPrice);
+  const settlement = esSettlement(esNode?.quote, esNode?.reference);
   const spxClose = rolledClose(spxNode?.quote, sessionDate, 'last');
   const chainMs = epochMs(book.chainTime);
   const ageMin = chainMs == null ? null : (now - chainMs) / 60000;
-  const chainPass = ageMin != null && ageMin <= 15 && ageMin >= -2;
-  const settlePass = settlePrice != null && settleDate === sessionDate;
-  const spxPass = spxClose != null && settleDate != null && spxClose.date === settleDate;
+  const chainClock = chainMs == null ? null : nyParts(chainMs);
+  const sessionOpen = cashSessionOpen(now);
+  const chainPass = chainClock != null && ageMin != null && (
+    sessionOpen
+      ? ageMin <= 15 && ageMin >= -2
+      : chainClock.date === sessionDate && chainClock.minutes >= ES_SETTLEMENT_MINUTE
+  );
+  const settlePass = settlement != null && settlement.date === sessionDate;
+  const spxPass = spxClose != null && settlement != null && spxClose.date === settlement.date;
   const bookPass = bookFail == null && (!proxy || options.proxy === true);
   const checked = selfCheck([
     {
       label: 'CHAIN_TIME',
       pass: chainPass,
-      detail: chainMs == null || ageMin == null ? 'MISSING' : `${stamp(chainMs)} age ${Math.max(0, Math.round(ageMin))} min`,
+      detail: chainMs == null || ageMin == null
+        ? 'MISSING'
+        : sessionOpen
+          ? `${stamp(chainMs)} age ${Math.max(0, Math.round(ageMin))} min`
+          : `${stamp(chainMs)} ${chainPass ? 'cash close' : `expected the ${sessionDate} close`}`,
     },
     {
       label: 'ES_SETTLE_DATE',
       pass: settlePass,
-      detail: settlePrice == null || settleDate == null ? `MISSING expected ${sessionDate}` : `${settleDate} ${settlePrice.toFixed(2)} expected ${sessionDate}`,
+      detail: settlement == null
+        ? `MISSING expected ${sessionDate}`
+        : `${settlement.date} ${settlement.price.toFixed(2)}${settlement.early ? ` settleTime ${settlement.stamp}` : ''} expected ${sessionDate}`,
     },
     {
       label: 'SPX_CLOSE_DATE',
       pass: spxPass,
-      detail: spxClose == null ? `MISSING expected ${settleDate ?? sessionDate}` : `${spxClose.date} ${spxClose.price.toFixed(2)} expected ${settleDate ?? sessionDate}`,
+      detail: spxClose == null ? `MISSING expected ${settlement?.date ?? sessionDate}` : `${spxClose.date} ${spxClose.price.toFixed(2)} expected ${settlement?.date ?? sessionDate}`,
     },
     {
       label: 'BOOK',
@@ -476,7 +570,7 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
     proxy,
     chainTime: stamp(book.chainTime),
     priceTime: stamp(es.time),
-    oiDate: `OI = prior close (OCC) ${today}`,
+    oiDate: spxBook.oiSource === 'cboe' ? 'OI = Cboe delayed OCC. Schwab open interest was 0.' : `OI = prior close (OCC) ${today}`,
     expiries,
     zeroDte,
     esLast,
@@ -489,7 +583,7 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
     spyPriorClose: proxy ? spyPriorClose : null,
     spyCloseDate: proxy ? session.spy.date : null,
     spyCloseSource: proxy ? session.spy.source : null,
-    spxOiReason: spxOiReason(spxBook),
+    spxOiReason: spxBook.oiSource === 'cboe' ? 'cboe' : spxOiReason(spxBook),
     spxRoots: [...spxBook.roots].sort(),
     spxDelayed: spxBook.delayed,
     spxSample: {
