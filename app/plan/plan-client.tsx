@@ -4,9 +4,31 @@ import { useEffect, useMemo, useState } from 'react';
 import { gexPayload } from '@/lib/plan/brief';
 import { applyLast, EsGexReport } from '@/lib/plan/es-format';
 import { readPlan } from '@/lib/plan/engine';
+import { GexExpiryScope, GexGammaModel } from '@/lib/plan/gex-math';
 import { PLAN_TICKERS, PlanLevel, PlanTicker, PlanView, Regime } from '@/lib/plan/types';
 import MarketContextPanel from './market-context-panel';
 import { analyzePlan, loadPlan, schwabStatus } from './actions';
+
+const EXPIRY_LABEL: Record<GexExpiryScope, string> = {
+  '0dte': '0DTE',
+  monthly: 'Through monthly',
+  all: 'All expirations',
+};
+
+const GAMMA_LABEL: Record<GexGammaModel, string> = {
+  intraday: 'Intraday',
+  naive: 'Naive',
+};
+
+function savedGexChoice(plan: PlanView | null): { expiryScope: GexExpiryScope; gammaModel: GexGammaModel } {
+  const report = plan?.report;
+  const scope = report?.expiryScope;
+  const model = report?.gammaModel;
+  return {
+    expiryScope: scope === '0dte' || scope === 'all' || scope === 'monthly' ? scope : 'monthly',
+    gammaModel: model === 'naive' || model === 'intraday' ? model : 'intraday',
+  };
+}
 
 const REGIME_LABEL: Record<Regime, string> = {
   POSITIVE: 'Positive',
@@ -38,6 +60,8 @@ export default function PlanClient() {
   const [localHost, setLocalHost] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [expiryScope, setExpiryScope] = useState<GexExpiryScope>('monthly');
+  const [gammaModel, setGammaModel] = useState<GexGammaModel>('intraday');
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -74,6 +98,8 @@ export default function PlanClient() {
   }, [ticker]);
 
   const price = Number(livePrice);
+  const savedChoice = savedGexChoice(plan);
+  const choiceChanged = ticker === 'ES' && plan != null && (savedChoice.expiryScope !== expiryScope || savedChoice.gammaModel !== gammaModel);
   const reading = useMemo(() => {
     if (!plan || !Number.isFinite(price)) return null;
     return readPlan({
@@ -89,7 +115,7 @@ export default function PlanClient() {
     setRunning(true);
     setError(null);
     setNotice(null);
-    const result = await analyzePlan(ticker);
+    const result = await analyzePlan(ticker, ticker === 'ES' ? { expiryScope, gammaModel } : undefined);
     setRunning(false);
     if (!result.ok) {
       setError(result.error);
@@ -107,10 +133,38 @@ export default function PlanClient() {
         <div>
           <h1 className="text-3xl font-bold text-text-primary tracking-tight">GEX</h1>
           <p className="text-text-muted text-sm mt-1">
-            Gamma exposure for the next 7 days. Positive strikes are speed bumps. Negative strikes are magnets. Level prices stay fixed. The last price changes the distance.
+            Positive strikes are speed bumps. Negative strikes are magnets. For scalping, use 0DTE and Intraday. Through monthly is the structure still there after today’s expiration.
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
+          {ticker === 'ES' && (
+            <>
+              <label className="text-sm text-text-secondary">
+                Expirations
+                <select
+                  value={expiryScope}
+                  onChange={(event) => setExpiryScope(event.target.value as GexExpiryScope)}
+                  className="mt-1 block bg-surface-2 border border-border rounded-xl px-3 py-2.5 text-text-primary"
+                >
+                  {(Object.keys(EXPIRY_LABEL) as GexExpiryScope[]).map((item) => (
+                    <option key={item} value={item}>{EXPIRY_LABEL[item]}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-sm text-text-secondary">
+                Gamma
+                <select
+                  value={gammaModel}
+                  onChange={(event) => setGammaModel(event.target.value as GexGammaModel)}
+                  className="mt-1 block bg-surface-2 border border-border rounded-xl px-3 py-2.5 text-text-primary"
+                >
+                  {(Object.keys(GAMMA_LABEL) as GexGammaModel[]).map((item) => (
+                    <option key={item} value={item}>{GAMMA_LABEL[item]}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <label className="text-sm text-text-secondary">
             Ticker
             <select
@@ -167,6 +221,12 @@ export default function PlanClient() {
         <div className="bg-surface-1 border border-border rounded-2xl px-5 py-10 text-center text-text-secondary">
           No GEX saved for {ticker} yet. {connected ? 'Run analysis to read the Schwab chain.' : 'Connect Schwab, then run analysis.'}
         </div>
+      )}
+
+      {choiceChanged && (
+        <p className="text-sm text-text-secondary">
+          This ladder is {EXPIRY_LABEL[savedChoice.expiryScope]} · {GAMMA_LABEL[savedChoice.gammaModel]}. Run analysis to apply {EXPIRY_LABEL[expiryScope]} · {GAMMA_LABEL[gammaModel]}.
+        </p>
       )}
 
       {plan && reading && (
@@ -273,6 +333,7 @@ function PlanResult({
             {REGIME_LABEL[shownRegime]}
           </span>
           <span className="text-sm text-text-muted">
+            {plan.ticker === 'ES' ? `${EXPIRY_LABEL[savedGexChoice(plan).expiryScope]} · ${GAMMA_LABEL[savedGexChoice(plan).gammaModel]} · ` : ''}
             {plan.underlying} via {plan.provider}
             {plan.contract ? ` · ${plan.contract}` : ''}
             {' · '}saved {new Date(plan.createdAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}

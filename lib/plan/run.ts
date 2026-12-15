@@ -12,6 +12,7 @@ import {
 import { PlanSourceError } from './errors';
 import { addCalendarDays, nyDate } from './dates';
 import { fetchSchwabMarket } from './schwab';
+import { GexExpiryScope, GexGammaModel } from './gex-math';
 import { PlanTicker, PlanView } from './types';
 
 function isTicker(value: string): value is PlanTicker {
@@ -89,10 +90,10 @@ export async function latestPlan(userId: string, ticker: PlanTicker): Promise<Pl
   return row ? toView(row) : null;
 }
 
-export async function runPlan(userId: string, tickerRaw: string): Promise<PlanView> {
+export async function runPlan(userId: string, tickerRaw: string, gex?: { expiryScope?: GexExpiryScope; gammaModel?: GexGammaModel }): Promise<PlanView> {
   if (!isTicker(tickerRaw)) throw new PlanSourceError('Ticker must be ES, NQ, SPY, or QQQ.');
   const ticker = tickerRaw;
-  if (ticker === 'ES') return saveEsGex(userId);
+  if (ticker === 'ES') return saveEsGex(userId, gex);
   const today = nyDate();
   const through = addCalendarDays(today, 7);
   const market = await fetchSchwabMarket(userId, ticker, today, through);
@@ -149,8 +150,11 @@ export async function runPlan(userId: string, tickerRaw: string): Promise<PlanVi
   return toView(saved);
 }
 
-async function saveEsGex(userId: string): Promise<PlanView> {
-  const { report, contract } = await buildEsGex(userId, { allExpirations: false });
+async function saveEsGex(userId: string, gex?: { expiryScope?: GexExpiryScope; gammaModel?: GexGammaModel }): Promise<PlanView> {
+  const { report, contract } = await buildEsGex(userId, {
+    expiryScope: gex?.expiryScope ?? 'monthly',
+    gammaModel: gex?.gammaModel ?? 'intraday',
+  });
   return persistEs(userId, report, contract);
 }
 

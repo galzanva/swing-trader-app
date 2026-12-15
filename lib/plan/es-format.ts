@@ -22,6 +22,8 @@ export interface EsGexReport {
   oiDate: string;
   expiries: string[];
   zeroDte: string;
+  expiryScope?: '0dte' | 'monthly' | 'all';
+  gammaModel?: 'naive' | 'intraday';
   esLast: number;
   esPriorSettle: number;
   esSettleDate: string;
@@ -84,6 +86,8 @@ export function formatReport(report: Omit<EsGexReport, 'text'>): string {
     field('OI_DATE', report.oiDate),
     field('EXPIRIES', report.expiries.join(',') || 'NONE'),
     field('ZERO_DTE', report.zeroDte),
+    field('EXPIRY_SCOPE', report.expiryScope === '0dte' ? '0DTE' : report.expiryScope === 'all' ? 'ALL' : 'MONTHLY'),
+    field('GAMMA_MODEL', report.gammaModel === 'naive' ? 'NAIVE' : 'INTRADAY'),
     field('ES_LAST', px(report.esLast)),
     field('ES_PRIOR_SETTLE', px(report.esPriorSettle)),
     field('ES_SETTLE_DATE', report.esSettleDate),

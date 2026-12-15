@@ -5,6 +5,8 @@ import { EsGexReport, EsLevel, formatReport } from './es-format';
 import {
   chooseLevels,
   GEX_THRESHOLD,
+  GexExpiryScope,
+  GexGammaModel,
   GexContract,
   gammaAt,
   nextMonthlyOpex,
@@ -440,13 +442,16 @@ function spxOiReason(book: { chainStatus: string; roots: Set<string>; oiSum: num
   return 'ok';
 }
 
-export async function buildEsGex(userId: string, options: { allExpirations: boolean; proxy?: boolean }): Promise<{ report: EsGexReport; contract: string | null }> {
+export async function buildEsGex(userId: string, options: { allExpirations?: boolean; proxy?: boolean; expiryScope?: GexExpiryScope; gammaModel?: GexGammaModel }): Promise<{ report: EsGexReport; contract: string | null }> {
   const today = nyDate();
   const opex = nextMonthlyOpex(today);
   const now = Date.now();
+  const expiryScope: GexExpiryScope = options.expiryScope ?? (options.allExpirations ? 'all' : 'monthly');
+  const gammaModel: GexGammaModel = options.gammaModel ?? 'intraday';
   const zeroDte = nyParts(now).minutes >= 16 * 60 ? nextWeekday(today) : today;
-  const spxDates = await expirationDates(userId, '$SPX', zeroDte, opex, options.allExpirations);
-  const spxBook = await readBook(userId, '$SPX', spxDates, now);
+  const spxDates = await expirationDates(userId, '$SPX', zeroDte, opex, expiryScope === 'all');
+  const scopeDates = expiryScope === '0dte' ? spxDates.filter((date) => date === zeroDte) : spxDates;
+  const spxBook = await readBook(userId, '$SPX', scopeDates, now);
   let book = spxBook;
   let proxy = false;
   let bookFail: string | null = null;
@@ -454,8 +459,9 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
     if (!options.proxy) {
       bookFail = 'SPX open interest is 0. Schwab returned the chain with no open interest, so there is no SPX book to calculate. SPY was not used.';
     } else {
-      const spyDates = await expirationDates(userId, 'SPY', zeroDte, opex, options.allExpirations);
-      const spy = await readBook(userId, 'SPY', spyDates, now);
+      const spyDates = await expirationDates(userId, 'SPY', zeroDte, opex, expiryScope === 'all');
+      const spyScope = expiryScope === '0dte' ? spyDates.filter((date) => date === zeroDte) : spyDates;
+      const spy = await readBook(userId, 'SPY', spyScope, now);
       if (spy.oiSum <= 0 || spy.oiMax <= 0) {
         bookFail = 'SPX open interest is 0 and the SPY proxy chain is empty.';
       } else {
@@ -533,9 +539,9 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
   }
   const spotUsed = proxy ? esLast / ratio! : esLast - basis;
   const toEs = (strike: number) => roundQuarter(proxy ? strike * ratio! : strike + basis);
-  const rows = strikesFromContracts(contracts, spotUsed, zeroDte);
-  const flip = zeroGammaSpot(contracts, spotUsed);
-  const flipExpiries = [...new Set(contracts.filter((contract) => gammaAt(contract, spotUsed) !== 0).map((contract) => contract.expiration))].sort();
+  const rows = strikesFromContracts(contracts, spotUsed, zeroDte, gammaModel);
+  const flip = zeroGammaSpot(contracts, spotUsed, gammaModel);
+  const flipExpiries = [...new Set(contracts.filter((contract) => gammaAt(contract, spotUsed, gammaModel) !== 0).map((contract) => contract.expiration))].sort();
   const flipEs = flip == null ? null : toEs(flip.price);
   const threshold = GEX_THRESHOLD[bookName];
   const priced = strikeRows(rows, toEs, threshold);
@@ -573,6 +579,8 @@ export async function buildEsGex(userId: string, options: { allExpirations: bool
     oiDate: spxBook.oiSource === 'cboe' ? 'OI = Cboe delayed OCC. Schwab open interest was 0.' : `OI = prior close (OCC) ${today}`,
     expiries,
     zeroDte,
+    expiryScope,
+    gammaModel,
     esLast,
     esPriorSettle,
     esSettleDate: session.es.date,
