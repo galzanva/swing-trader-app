@@ -6,6 +6,7 @@ import { PlanSourceError } from '@/lib/plan/errors';
 import { buildMarketContext, MarketContext } from '@/lib/plan/market-context';
 import { latestPlan, runPlan } from '@/lib/plan/run';
 import { schwabConnected } from '@/lib/schwab/oauth';
+import { GexExpiryScope, GexGammaModel } from '@/lib/plan/gex-math';
 import { PlanTicker, PlanView } from '@/lib/plan/types';
 
 async function userId(): Promise<string> {
@@ -30,9 +31,9 @@ export async function schwabStatus(): Promise<{ connected: boolean }> {
   return { connected: await schwabConnected(await userId()) };
 }
 
-export async function analyzePlan(ticker: PlanTicker): Promise<{ ok: true; plan: PlanView } | { ok: false; error: string }> {
+export async function analyzePlan(ticker: PlanTicker, gex?: { expiryScope?: GexExpiryScope; gammaModel?: GexGammaModel }): Promise<{ ok: true; plan: PlanView } | { ok: false; error: string }> {
   try {
-    return { ok: true, plan: await runPlan(await userId(), ticker) };
+    return { ok: true, plan: await runPlan(await userId(), ticker, gex) };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not run the plan.';
     return { ok: false, error: message };

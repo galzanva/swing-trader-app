@@ -37,6 +37,9 @@ export function dollarGex(gamma: number, openInterest: number, spot: number): nu
   return gamma * openInterest * 100 * spot * spot * 0.01;
 }
 
+export type GexExpiryScope = '0dte' | 'monthly' | 'all';
+export type GexGammaModel = 'naive' | 'intraday';
+
 /** |net| at or above this is material. SPY's book is about one tenth of SPX. */
 export const GEX_THRESHOLD: Record<'SPX' | 'SPY', number> = {
   SPX: 0.5e9,
@@ -63,11 +66,11 @@ export interface StrikeGex {
   put0: number;
 }
 
-export function strikesFromContracts(contracts: GexContract[], spot: number, zeroDte: string): StrikeGex[] {
+export function strikesFromContracts(contracts: GexContract[], spot: number, zeroDte: string, model: GexGammaModel = 'intraday'): StrikeGex[] {
   const byStrike = new Map<number, StrikeGex>();
   for (const contract of contracts) {
     if (contract.openInterest <= 0) continue;
-    const gamma = gammaAt(contract, spot);
+    const gamma = gammaAt(contract, spot, model);
     if (!Number.isFinite(gamma) || gamma === 0) continue;
     const key = contract.strike;
     const row = byStrike.get(key) || { spx: key, call: 0, put: 0, net: 0, call0: 0, put0: 0 };
@@ -86,16 +89,18 @@ export function strikesFromContracts(contracts: GexContract[], spot: number, zer
   return [...byStrike.values()].sort((a, b) => a.spx - b.spx);
 }
 
-export function gammaAt(contract: GexContract, spot: number): number {
+export function gammaAt(contract: GexContract, spot: number, model: GexGammaModel = 'intraday'): number {
   if (contract.openInterest <= 0) return 0;
-  if (contract.iv > 0 && contract.years > 0) return bsGamma(spot, contract.strike, contract.years, contract.iv);
-  return Number.isFinite(contract.gamma) ? contract.gamma : 0;
+  if (model === 'intraday' && contract.iv > 0 && contract.years > 0) {
+    return bsGamma(spot, contract.strike, contract.years, contract.iv);
+  }
+  return Number.isFinite(contract.gamma) && contract.gamma > 0 ? contract.gamma : 0;
 }
 
-export function netGexAtSpot(contracts: GexContract[], spot: number): number {
+export function netGexAtSpot(contracts: GexContract[], spot: number, model: GexGammaModel = 'intraday'): number {
   let net = 0;
   for (const contract of contracts) {
-    const gamma = gammaAt(contract, spot);
+    const gamma = gammaAt(contract, spot, model);
     if (gamma === 0) continue;
     const dollars = dollarGex(gamma, contract.openInterest, spot);
     net += contract.type === 'call' ? dollars : -dollars;
@@ -104,8 +109,8 @@ export function netGexAtSpot(contracts: GexContract[], spot: number): number {
 }
 
 /** Zero of repriced net GEX nearest the current spot, on the same contracts passed in. */
-export function zeroGammaSpot(contracts: GexContract[], spot: number): { price: number; low: number; high: number; contracts: number } | null {
-  const live = contracts.filter((contract) => gammaAt(contract, spot) !== 0).length;
+export function zeroGammaSpot(contracts: GexContract[], spot: number, model: GexGammaModel = 'intraday'): { price: number; low: number; high: number; contracts: number } | null {
+  const live = contracts.filter((contract) => gammaAt(contract, spot, model) !== 0).length;
   const spans = [0.03, 0.08];
   for (const span of spans) {
     const low = Math.floor(spot * (1 - span));
@@ -114,7 +119,7 @@ export function zeroGammaSpot(contracts: GexContract[], spot: number): { price: 
     const nets: number[] = [];
     for (let price = low; price <= high; price += 1) {
       spots.push(price);
-      nets.push(netGexAtSpot(contracts, price));
+      nets.push(netGexAtSpot(contracts, price, model));
     }
     const found = zeroCross(spots, nets, spot);
     if (found != null) return { price: found, low, high, contracts: live };
