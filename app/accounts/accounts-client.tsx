@@ -4,6 +4,9 @@ import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react
 import Link from 'next/link';
 import DateRangeFilter, { DateRange, getDefaultAllTimeRange } from '@/app/components/date-range-filter';
 import { firmDisplayName, inferFirmSlug, isPropAccountType, summarizeEvals } from '@/lib/prop-firms';
+import { TruePlAnalysis, TruePlCalendar } from './true-pl-panel';
+
+type AccountsTab = 'accounts' | 'analysis' | 'calendar';
 
 interface BrokerStats {
   totalTrades: number;
@@ -84,12 +87,18 @@ function hasTotals(b: BrokerAccount) {
   return b.stats.totalTrades > 0 || Math.abs(b.stats.totalPL) >= 0.005;
 }
 
+/** A saved account stays visible before its first trade. Trade-only slugs still need activity in the range. */
+function onList(b: BrokerAccount) {
+  return Boolean(b.id) || hasTotals(b);
+}
+
 export default function AccountsClient() {
   const [brokers, setBrokers] = useState<BrokerAccount[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [timezone, setTimezone] = useState('America/New_York');
   const [range, setRange] = useState<DateRange | null>(null);
+  const [tab, setTab] = useState<AccountsTab>('accounts');
   const [showAccountForm, setShowAccountForm] = useState(false);
   const [editingBroker, setEditingBroker] = useState<BrokerAccount | null>(null);
   const [saving, setSaving] = useState(false);
@@ -147,18 +156,17 @@ export default function AccountsClient() {
   }, [ledger, brokers]);
 
   const rows = useMemo(() => {
-    const visible = brokers.filter(hasTotals);
-    const margin = visible.filter((b) => !isPropAccountType(b.accountType));
+    const margin = brokers.filter((b) => !isPropAccountType(b.accountType) && onList(b));
     const firmSummary = (slug: string | null) => summarizeEvals(slug ? (ledgerByFirm.get(slug) || []) : []);
     const evalAccounts = brokers.filter((b) => {
       if (b.accountType !== 'prop-eval') return false;
       const slug = firmOf(b);
-      return hasTotals(b) || firmSummary(slug).evalCount > 0;
+      return onList(b) || firmSummary(slug).evalCount > 0;
     });
     const funded = brokers.filter((b) => {
       if (b.accountType !== 'prop-funded') return false;
       const slug = firmOf(b);
-      return hasTotals(b) || firmSummary(slug).payouts > 0;
+      return onList(b) || firmSummary(slug).payouts > 0;
     });
     const evalFirms = new Set(evalAccounts.map(firmOf).filter((s): s is string => Boolean(s)));
     const fundedFirms = new Set(funded.map(firmOf).filter((s): s is string => Boolean(s)));
@@ -285,11 +293,35 @@ export default function AccountsClient() {
         <div>
           <h1 className="text-3xl lg:text-4xl font-bold text-text-primary tracking-tight">Trading Accounts</h1>
           <p className="text-text-muted text-base mt-1.5">
-            Totals are for {range.label}. Accounts with nothing in this range stay off the list.
+            True P/L is cash and margin trades, plus payouts, minus eval spend. Prop trade P/L stays out.
           </p>
         </div>
-        <DateRangeFilter value={range} onChange={setRange} timezone={timezone} />
+        {tab !== 'calendar' && <DateRangeFilter value={range} onChange={setRange} timezone={timezone} />}
       </div>
+
+      <div className="flex gap-1 bg-surface-2 rounded-xl p-1.5 w-fit">
+        {([
+          ['accounts', 'Accounts'],
+          ['analysis', 'True P/L'],
+          ['calendar', 'Calendar'],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={`px-5 py-2.5 text-base font-medium rounded-lg transition-colors ${
+              tab === key ? 'bg-bg text-text-primary shadow-sm' : 'text-text-muted hover:text-text-secondary'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'analysis' && <TruePlAnalysis from={range.from} to={range.to} rangeLabel={range.label} />}
+      {tab === 'calendar' && <TruePlCalendar />}
+      {tab === 'accounts' && (
+      <>
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <SummaryCard label="Total" value={fmt(totalRealPL)} color={plColor(totalRealPL)} sub="Brokerage plus prop cash" />
@@ -304,7 +336,7 @@ export default function AccountsClient() {
       </div>
 
       {rows.margin.length === 0 && rows.evalAccounts.length === 0 && rows.funded.length === 0 && rows.evalOrphans.length === 0 && rows.payoutOrphans.length === 0 && (
-        <p className="text-sm text-text-muted">No accounts with totals in this range.</p>
+        <p className="text-sm text-text-muted">No accounts yet.</p>
       )}
 
       {(rows.margin.length > 0) && (
@@ -327,6 +359,8 @@ export default function AccountsClient() {
         <AccountSection title="Prop firms" subtitle="Each block is one prop firm, newest activity first. Eval and funded accounts that use the same firm share its spend, payouts, and true P/L.">
           <PropFirmTable groups={firmGroups} onEdit={openEditForm} />
         </AccountSection>
+      )}
+      </>
       )}
 
       {showAccountForm && (

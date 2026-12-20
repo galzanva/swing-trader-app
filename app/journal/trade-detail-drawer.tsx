@@ -6,6 +6,8 @@ import { formatJournalStoredDate, nyseCalendarDateString } from '@/lib/trade-dat
 import { addSequence, exitSequence } from '@/lib/journal-fills';
 import { formatPointMove, futuresPointMove, isFuturesTrade } from '@/lib/futures-trade';
 import { fundedAccountCount } from '@/lib/copy-accounts';
+import { TradeRatingStars } from '@/app/components/trade-rating';
+import { ratingLabel, tradeRating } from '@/lib/trade-rating';
 import TradeChartModal from './trade-chart-modal';
 import TradeScreenshots from './trade-screenshots';
 
@@ -468,6 +470,12 @@ export default function TradeDetailDrawer({ tradeId, onClose, onEdit, onDelete }
 
               <Section title="Account / Broker">
                 <Row label="Account" value={((detail as any).broker || 'webull').charAt(0).toUpperCase() + ((detail as any).broker || 'webull').slice(1)} />
+                <Row
+                  label="Setup rating"
+                  value={tradeRating(detail.rating) == null
+                    ? 'No rating'
+                    : <span className="inline-flex items-center gap-2"><TradeRatingStars value={detail.rating} /><span>{ratingLabel(tradeRating(detail.rating)!)}</span></span>}
+                />
                 <Row label="Source" value={detail.source || 'manual'} />
                 {(detail.source || 'manual') === 'webull' && (
                   <>

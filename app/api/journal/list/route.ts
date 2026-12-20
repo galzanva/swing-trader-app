@@ -81,6 +81,7 @@ export async function GET(request: NextRequest) {
         holdingDays: true,
         profitLoss: true,
         fundedAccounts: true,
+        rating: true,
         analysisReportId: true,
         source: true,
         broker: true,

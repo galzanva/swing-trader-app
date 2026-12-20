@@ -191,6 +191,8 @@ model TradeJournal {
   broker          String  @default("webull") @db.VarChar(30)  // "webull" | "robinhood" | "tradethepool" | etc.
   // Funded accounts that took this same trade. The stored P/L stays one account.
   fundedAccounts  Int     @default(1)
+  // Optional setup rating, 1 to 5. Null means not rated. Does not change P/L.
+  rating          Int?
 
   // User-provided fields (optional)
   strategy    String?  @db.VarChar(400)  // Joined strategy names (first is primary)
@@ -340,6 +342,8 @@ model SessionNote {
   checks     Json?
   body       String   @default("") @db.Text
   kind       String   @default("trade") @db.VarChar(16) // trade | plan | summary
+  // Optional setup rating on a trade note, 1 to 5. Null means not rated.
+  rating     Int?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
