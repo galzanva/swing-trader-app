@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PlaybookDayCheck from '@/app/playbook/playbook-day-check';
+import { TradeRatingPicker } from '@/app/components/trade-rating';
+import { goldenStars, tradeRating } from '@/lib/trade-rating';
 
 type Section = { title: string; items: string[] };
 type Strategy = { id: string; name: string; criteria: { checklist?: Section[]; entry_rules?: string[] } | null };
@@ -14,6 +16,7 @@ type Note = {
   checks: string[];
   body: string;
   kind?: NoteKind | null;
+  rating?: number | null;
 };
 
 function localYmd() {
@@ -76,6 +79,8 @@ export function formatSessionNotes(date: string, notes: Note[], strategies: Stra
     }
     const strategy = strategies.find((s) => s.id === note.strategyId);
     lines.push(`${note.time || '—'} · ${strategy?.name || 'No strategy'}`);
+    const rating = tradeRating(note.rating);
+    if (rating != null) lines.push(`Rating: ${goldenStars(rating)}`);
     const sections = sectionsOf(strategy);
     if (sections.length) {
       lines.push('Checklist:');
@@ -114,6 +119,7 @@ export default function SessionNotesClient() {
         checks: asChecks(n.checks),
         body: n.body || '',
         kind: noteKind(n.kind),
+        rating: tradeRating(n.rating),
       })));
     }
     if (stratRes.success) setStrategies(stratRes.strategies || []);
@@ -122,7 +128,7 @@ export default function SessionNotesClient() {
 
   useEffect(() => { void load(date); }, [date, load]);
 
-  const patch = (id: string, data: Partial<Pick<Note, 'time' | 'strategyId' | 'checks' | 'body' | 'kind'>>) => {
+  const patch = (id: string, data: Partial<Pick<Note, 'time' | 'strategyId' | 'checks' | 'body' | 'kind' | 'rating'>>) => {
     setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...data } : n)));
     const prev = saves.current.get(id) ?? Promise.resolve();
     const next = prev.catch(() => undefined).then(() =>
@@ -143,7 +149,7 @@ export default function SessionNotesClient() {
     });
     const data = await res.json();
     if (data.success) {
-      const note = { ...data.note, checks: [] as string[], body: '', kind: noteKind(data.note.kind) };
+      const note = { ...data.note, checks: [] as string[], body: '', kind: noteKind(data.note.kind), rating: null };
       setNotes((prev) => [note, ...prev]);
       requestAnimationFrame(() => {
         document.getElementById(`note-${note.id}`)?.scrollIntoView({ block: 'start' });
@@ -235,7 +241,7 @@ export default function SessionNotesClient() {
                   onChange={(e) => {
                     const next = noteKind(e.target.value);
                     if (next === 'trade') void patch(note.id, { kind: next });
-                    else void patch(note.id, { kind: next, strategyId: null, checks: [] });
+                    else void patch(note.id, { kind: next, strategyId: null, checks: [], rating: null });
                   }}
                   className="px-3 py-2 bg-surface-2 border border-border rounded-xl text-text-primary"
                 >
@@ -259,6 +265,13 @@ export default function SessionNotesClient() {
                   Delete
                 </button>
               </div>
+
+              {kind === 'trade' && (
+                <TradeRatingPicker
+                  value={tradeRating(note.rating)}
+                  onChange={(rating) => void patch(note.id, { rating })}
+                />
+              )}
 
               {sections.length > 0 && (
                 <div className="space-y-3">

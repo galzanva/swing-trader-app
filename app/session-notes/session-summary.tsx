@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { todayInTimezone } from '@/lib/trade-dates';
+import { TradeRatingStars } from '@/app/components/trade-rating';
 
 type Section = { items?: string[] };
 type Note = {
@@ -11,6 +12,7 @@ type Note = {
   body: string;
   checks: unknown;
   kind?: string | null;
+  rating?: number | null;
   strategy: { name: string; criteria: { checklist?: Section[]; entry_rules?: string[] } | null } | null;
 };
 
@@ -76,6 +78,7 @@ export default function SessionSummary({ timezone }: { timezone: string }) {
                   {' · '}
                   {note.kind === 'plan' ? 'Plan for the day' : note.kind === 'summary' ? 'Session summary' : (note.strategy?.name || 'No strategy')}
                   {note.kind !== 'plan' && note.kind !== 'summary' && total > 0 && <span className="text-text-muted"> · {met}/{total}</span>}
+                  {note.kind !== 'plan' && note.kind !== 'summary' && note.rating ? <>{' '}<TradeRatingStars value={note.rating} /></> : null}
                 </div>
                 {feeling && <p className="text-text-secondary mt-0.5 line-clamp-2">{feeling}</p>}
               </li>

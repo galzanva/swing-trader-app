@@ -1,5 +1,6 @@
 import { parseJournalFills, type JournalFill } from '@/lib/journal-fills';
 import { accountCountFromNote, fundedAccountCount } from '@/lib/copy-accounts';
+import { ratingFromText, tradeRating } from '@/lib/trade-rating';
 
 /** Parse pasted journal dumps (CSV, pipe tables, MNQ session notes) into trade rows. */
 
@@ -26,6 +27,7 @@ export interface PasteTrade {
   exitReason: 'hit_target' | 'stopped_out' | 'manual_exit' | 'time_exit' | null;
   broker: string;
   fundedAccounts: number;
+  rating: number | null;
   holdingDays: number;
   isOpen: boolean;
   instrumentType: 'FUTURES' | 'EQUITY' | null;
@@ -388,6 +390,7 @@ export function finalizeTrade(
     exitReason: partial.exitReason ?? exitReasonFromPl(profitLoss, notes),
     broker: partial.broker || defaultBroker,
     fundedAccounts: accountCountFromNote(notes) ?? fundedAccountCount(partial.fundedAccounts),
+    rating: tradeRating(partial.rating) ?? ratingFromText(notes),
     holdingDays: holdingDays(partial.entryDate, exitDate),
     isOpen: partial.isOpen ?? !hasExit,
     instrumentType: fut ? 'FUTURES' : 'EQUITY',
@@ -527,6 +530,7 @@ function parseTable(
       strategy: strat.name,
       strategyId: strat.id,
       notes: notesParts.join('. ') || null,
+      rating: ratingFromText(look(row, 'rating', 'stars', 'grade')) ?? ratingFromText(Object.values(row).join(' ')),
     }, defaultBroker));
   }
 
@@ -566,6 +570,7 @@ function parseTLines(text: string, defaultBroker: string, strategies: StrategyRe
       strategy: strat.name,
       strategyId: strat.id,
       notes: note || null,
+      rating: ratingFromText(line),
     }, defaultBroker));
   }
 
@@ -632,7 +637,7 @@ export function llmParsePrompt(args: {
     system: `You extract trading journal rows from messy pasted notes. Return ONLY valid JSON:
 {"inferredBroker":"slug-or-null","defaultTicker":"MNQZ6-or-null","sessionNotes":"short","trades":[...]}
 Each trade:
-{"ticker":"MNQZ6","direction":"long|short","tradeType":"intraday","entryDate":"YYYY-MM-DD","exitDate":"YYYY-MM-DD|null","entryTime":"HH:MM:SS|null","exitTime":"HH:MM:SS|null","exit2Time":"HH:MM:SS|null","entryPrice":0,"exitPrice":0,"exit2Price":null,"fills":[{"side":"entry|exit","time":"HH:MM:SS","price":0}],"qty":5,"profitLoss":-12.5,"strategy":"name or null","notes":"string or null","exitReason":"hit_target|stopped_out|manual_exit|null","broker":"slug or null","fundedAccounts":1}
+{"ticker":"MNQZ6","direction":"long|short","tradeType":"intraday","entryDate":"YYYY-MM-DD","exitDate":"YYYY-MM-DD|null","entryTime":"HH:MM:SS|null","exitTime":"HH:MM:SS|null","exit2Time":"HH:MM:SS|null","entryPrice":0,"exitPrice":0,"exit2Price":null,"fills":[{"side":"entry|exit","time":"HH:MM:SS","price":0}],"qty":5,"profitLoss":-12.5,"strategy":"name or null","notes":"string or null","exitReason":"hit_target|stopped_out|manual_exit|null","broker":"slug or null","fundedAccounts":1,"rating":null}
 Rules:
 - Prefer explicit P/L from the paste over recalculating.
 - Buy/Long = long. Sell/Short = short.
@@ -646,6 +651,7 @@ Rules:
 - Map setup names onto these strategies when close: ${args.strategies.map((s) => s.name).join('; ')}
 - Broker slugs: ${args.brokers.map((b) => `${b.slug} (${b.name})`).join('; ')}
 - If a trade note or the top of the paste says how many funded accounts took it ("2 funded accounts", "copy traded across 2", "accounts: 2"), set fundedAccounts to that count. Otherwise 1. Do not multiply profitLoss.
+- rating is optional. If that trade shows golden stars (⭐ or ★), set rating to the star count from 1 to 5. Five stars is an A+ setup, four is A, three is B. If there are no stars, rating is null. Do not invent a rating.
 - Skip prose, totals, and rule lists that are not fills.
 - Do not invent prices. Skip a row if entry price is missing.`,
     user: `Default broker: ${args.defaultBroker}\n\nPASTE:\n${args.text.slice(0, 24000)}`,
@@ -736,6 +742,7 @@ export function tradesFromLlmJson(raw: string, defaultBroker: string, strategies
       exitReason: r.exitReason || null,
       broker: r.broker || broker,
       fundedAccounts: accountCountFromNote(r.notes) ?? fundedAccountCount(r.fundedAccounts),
+      rating: tradeRating(r.rating) ?? ratingFromText(r.notes),
     }, broker));
   }
 

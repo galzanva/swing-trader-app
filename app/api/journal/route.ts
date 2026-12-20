@@ -16,6 +16,7 @@ import { parseJournalFills } from '@/lib/journal-fills';
 import { fetchYahooDailyBars } from '@/lib/journal-yahoo';
 import { isFuturesTicker } from '@/lib/journal-paste-import';
 import { fundedAccountCount } from '@/lib/copy-accounts';
+import { tradeRating } from '@/lib/trade-rating';
 import { resolveStrategySelection, strategyLabel, syncTradeStrategies } from '@/lib/trade-strategies';
 import { Prisma } from '@prisma/client';
 
@@ -43,6 +44,7 @@ interface TradeInput {
   exitReason?: 'hit_target' | 'stopped_out' | 'manual_exit' | 'time_exit';
   broker?: string;
   fundedAccounts?: number;
+  rating?: number | null;
 }
 
 export async function POST(request: NextRequest) {
@@ -276,6 +278,7 @@ export async function POST(request: NextRequest) {
       exitReason: body.exitReason ?? null,
       broker: body.broker ?? 'webull',
       ...(body.fundedAccounts == null && body.id ? {} : { fundedAccounts: fundedAccountCount(body.fundedAccounts) }),
+      ...(body.rating === undefined && body.id ? {} : { rating: tradeRating(body.rating) }),
       returnPct,
       holdingDays,
       profitLoss,

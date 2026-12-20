@@ -12,6 +12,8 @@ import { entryClockLine, entryPriceLine, exitPriceLine, latestExitClock, parseJo
 import { formatPointMove, futuresPointMove, isFuturesTrade } from '@/lib/futures-trade';
 import { isFuturesTicker, pointValue } from '@/lib/journal-paste-import';
 import { fundedAccountCount } from '@/lib/copy-accounts';
+import { TradeRatingPicker, TradeRatingStars } from '@/app/components/trade-rating';
+import { tradeRating } from '@/lib/trade-rating';
 
 interface Summary {
   totalTrades: number;
@@ -171,6 +173,7 @@ export default function JournalClient({ session }: JournalClientProps) {
   const [strategyFilter, setStrategyFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'manual' | 'webull'>('all');
   const [brokerFilter, setBrokerFilter] = useState<string>('all');
+  const [ratingFilter, setRatingFilter] = useState<string>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [rehydratingOhlc, setRehydratingOhlc] = useState(false);
@@ -202,6 +205,7 @@ export default function JournalClient({ session }: JournalClientProps) {
   const [strategyIds, setStrategyIds] = useState<string[]>([]);
   const [selectedReportId, setSelectedReportId] = useState('');
   const [notes, setNotes] = useState('');
+  const [rating, setRating] = useState<number | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [exitReason, setExitReason] = useState('');
 
@@ -322,13 +326,20 @@ export default function JournalClient({ session }: JournalClientProps) {
       result = result.filter(trade => (trade.broker || 'webull') === brokerFilter);
     }
 
+    if (ratingFilter === 'none') {
+      result = result.filter(trade => tradeRating(trade.rating) == null);
+    } else if (ratingFilter !== 'all') {
+      const want = Number(ratingFilter);
+      result = result.filter(trade => tradeRating(trade.rating) === want);
+    }
+
     return [...result].sort((a, b) => {
       const kb = journalTradeSortKey(b);
       const ka = journalTradeSortKey(a);
       if (kb !== ka) return kb - ka;
       return b.id.localeCompare(a.id);
     });
-  }, [trades, dateRange, typeFilter, strategyFilter, sourceFilter, brokerFilter]);
+  }, [trades, dateRange, typeFilter, strategyFilter, sourceFilter, brokerFilter, ratingFilter]);
 
   const hasTradesWithNoStrategy = useMemo(() =>
     trades.some(t => tradeStrategyNames(t).length === 0),
@@ -348,7 +359,7 @@ export default function JournalClient({ session }: JournalClientProps) {
   useEffect(() => {
     setTradesPage(1);
     setSelectedIds(new Set());
-  }, [dateRange, typeFilter, strategyFilter, sourceFilter, brokerFilter]);
+  }, [dateRange, typeFilter, strategyFilter, sourceFilter, brokerFilter, ratingFilter]);
 
   const tradesTotalPages = Math.max(1, Math.ceil(filteredTrades.length / tradesPerPage));
   const tradesPageSafe = Math.min(tradesPage, tradesTotalPages);
@@ -472,6 +483,7 @@ export default function JournalClient({ session }: JournalClientProps) {
         tradeType,
         broker: brokerForm,
         fundedAccounts: fundedAccountCount(fundedAccounts),
+        rating,
         entryPrice: parseFloat(entryPrice),
         entryDate,
         exitPrice: exitPrice ? parseFloat(exitPrice) : undefined,
@@ -521,6 +533,7 @@ export default function JournalClient({ session }: JournalClientProps) {
     setEntryTimeForm(''); setExitTimeForm(''); setMoreExits([]); setAdds([]);
     setStrategyIds([]); setSelectedReportId(''); setNotes('');
     setIsOpen(false); setExitReason('');
+    setRating(null);
   };
 
   const handleEdit = useCallback((trade: Trade) => {
@@ -552,6 +565,7 @@ export default function JournalClient({ session }: JournalClientProps) {
     setStrategyIds(idsForTrade(trade, dbStrategies));
     setSelectedReportId(trade.analysisReportId || '');
     setNotes(trade.notes || '');
+    setRating(tradeRating(trade.rating));
     setIsOpen(trade.isOpen);
     setExitReason(trade.exitReason || '');
     setViewTradeId(null);
@@ -856,6 +870,16 @@ export default function JournalClient({ session }: JournalClientProps) {
           <option value="all">All Accounts</option>
           {brokerAccounts.map(b => <option key={b.slug} value={b.slug}>{b.name}</option>)}
         </select>
+        <select value={ratingFilter} onChange={e => setRatingFilter(e.target.value)}
+          className="px-4 py-2.5 bg-surface-2 border border-border rounded-xl text-base font-medium text-text-secondary focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent">
+          <option value="all">All ratings</option>
+          <option value="5">⭐⭐⭐⭐⭐ A+</option>
+          <option value="4">⭐⭐⭐⭐ A</option>
+          <option value="3">⭐⭐⭐ B</option>
+          <option value="2">⭐⭐</option>
+          <option value="1">⭐</option>
+          <option value="none">No rating</option>
+        </select>
         {hasStrategyFilter && (
           <span className="text-sm text-text-muted">Showing <span className="font-semibold text-text-primary">{strategyFilterLabel}</span> only</span>
         )}
@@ -1056,6 +1080,7 @@ export default function JournalClient({ session }: JournalClientProps) {
                           {(() => { const b = trade.broker || 'webull'; if (b === 'robinhood') return 'RH'; if (b.startsWith('tradethepool')) return b.includes('funded') ? 'TTP-F' : 'TTP-E'; if (b === 'webull') return 'WB'; return b.slice(0, 3).toUpperCase(); })()}
                         </span>
                         {trade.isOpen && <span className="inline-flex px-2 py-0.5 text-xs font-semibold rounded-lg bg-profit/10 text-profit">OPEN</span>}
+                        <TradeRatingStars value={trade.rating} />
                       </div>
                       {trade.entryTime && (
                         <div className="text-sm text-text-muted mt-0.5">{entryClockLine(trade)}</div>
@@ -1395,6 +1420,12 @@ export default function JournalClient({ session }: JournalClientProps) {
               <div>
                 <label className="block text-sm font-semibold text-text-secondary mb-2">Screenshots</label>
                 <TradeScreenshots tradeId={editingTrade?.id || null} />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-text-secondary mb-2">Setup rating</label>
+                <TradeRatingPicker value={rating} onChange={setRating} />
+                <p className="text-xs text-text-muted mt-1.5">Optional. 5 stars is A+, 4 is A, 3 is B. Clear returns it to no rating. This does not change the trade result.</p>
               </div>
 
               <div>

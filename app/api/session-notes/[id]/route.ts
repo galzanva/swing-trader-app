@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db/prisma';
+import { tradeRating } from '@/lib/trade-rating';
 
 function clock(raw: unknown): string | null {
   if (raw === null || raw === '') return null;
@@ -53,6 +54,11 @@ export async function PUT(
           ? { checks: body.checks.filter((x: unknown) => typeof x === 'string').slice(0, 80) }
           : {}),
       ...(typeof body.body === 'string' && { body: body.body.slice(0, 8000) }),
+      ...(kind !== 'trade'
+        ? { rating: null }
+        : body.rating !== undefined
+          ? { rating: tradeRating(body.rating) }
+          : {}),
     },
   });
   return NextResponse.json({ success: true, note });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db/prisma';
+import { tradeRating } from '@/lib/trade-rating';
 
 function ymdOk(raw: unknown): raw is string {
   return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw);
@@ -80,6 +81,7 @@ export async function POST(request: NextRequest) {
       checks: kind === 'trade' && Array.isArray(body.checks) ? body.checks.filter((x: unknown) => typeof x === 'string') : [],
       body: typeof body.body === 'string' ? body.body.slice(0, 8000) : '',
       kind,
+      rating: kind === 'trade' ? tradeRating(body.rating) : null,
     },
   });
   return NextResponse.json({ success: true, note });

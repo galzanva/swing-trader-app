@@ -15,6 +15,7 @@ import {
   type ParseResult,
 } from '@/lib/journal-paste-import';
 import { pastedAccountCount } from '@/lib/copy-accounts';
+import { attachPasteRatings } from '@/lib/trade-rating';
 import { todayInTimezone } from '@/lib/trade-dates';
 
 export async function POST(request: NextRequest) {
@@ -95,10 +96,13 @@ export async function POST(request: NextRequest) {
     result = shiftAsiaListedOnTradingDay(applyUndatedFallback(result, text, today));
 
     const broker = result.inferredBroker || defaultBroker;
-    result.trades = applyStrategyAndBroker(result.trades, strategies, broker).map((trade) => ({
-      ...trade,
-      fundedAccounts: pastedAccountCount(trade.notes, text, trade.fundedAccounts),
-    }));
+    result.trades = attachPasteRatings(
+      applyStrategyAndBroker(result.trades, strategies, broker).map((trade) => ({
+        ...trade,
+        fundedAccounts: pastedAccountCount(trade.notes, text, trade.fundedAccounts),
+      })),
+      text,
+    );
 
     const fingerprints = result.trades.map(pasteFingerprint);
     const existing = fingerprints.length
