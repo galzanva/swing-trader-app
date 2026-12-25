@@ -49,6 +49,7 @@ export default function AccountDetailClient({
   const [outcome, setOutcome] = useState<'passed' | 'failed' | 'ongoing'>('ongoing');
   const [passedOn, setPassedOn] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/account/settings')
@@ -159,10 +160,22 @@ export default function AccountDetailClient({
 
   const closeLog = () => {
     setFormOpen(false);
+    setEditingId(null);
     setAmount('');
     setNotes('');
     setOutcome('ongoing');
     setPassedOn('');
+  };
+
+  const startEdit = (entry: LedgerEntry) => {
+    setEditingId(entry.id);
+    setFormOpen(true);
+    setAmount(String(entry.amount));
+    setDate(ymd(entry.date));
+    dateTouched.current = true;
+    setNotes(entry.notes || '');
+    setOutcome(entry.outcome === 'passed' || entry.outcome === 'failed' || entry.outcome === 'ongoing' ? entry.outcome : 'ongoing');
+    setPassedOn(entry.passedOn ? ymd(entry.passedOn) : '');
   };
 
   const submitLog = async (e: React.FormEvent) => {
@@ -174,9 +187,16 @@ export default function AccountDetailClient({
     setSaving(true);
     try {
       const res = await fetch('/api/prop-ledger', {
-        method: 'POST',
+        method: editingId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: JSON.stringify(editingId ? {
+          id: editingId,
+          amount: Number(amount),
+          date,
+          notes: notes.trim() || null,
+          outcome: kind === 'eval' ? outcome : null,
+          passedOn: kind === 'eval' && outcome === 'passed' ? passedOn : null,
+        } : {
           firmSlug,
           type: kind === 'eval' ? 'eval_purchase' : 'payout',
           amount: Number(amount),
@@ -282,12 +302,17 @@ export default function AccountDetailClient({
       {kind !== 'cash' && (
         <div className="space-y-3">
           <div className="flex justify-end">
-            <button type="button" onClick={() => setFormOpen((open) => !open)} className="px-4 py-2.5 bg-accent text-white rounded-xl text-sm font-semibold hover:bg-accent-hover">
+            <button type="button" onClick={() => { if (formOpen && !editingId) closeLog(); else { closeLog(); setFormOpen(true); } }} className="px-4 py-2.5 bg-accent text-white rounded-xl text-sm font-semibold hover:bg-accent-hover">
               {kind === 'eval' ? 'Log eval' : 'Log payout'}
             </button>
           </div>
           {formOpen && (
             <form onSubmit={submitLog} className="bg-surface-1 border border-border rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {editingId && kind === 'eval' && (
+                <p className="sm:col-span-2 lg:col-span-4 text-sm text-text-muted">
+                  If this eval passed and the firm charged an activation fee, add that fee to the amount.
+                </p>
+              )}
               <label className="text-sm text-text-secondary">
                 Amount
                 <input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required className={inputClass} />
@@ -321,7 +346,7 @@ export default function AccountDetailClient({
               </label>
               <div className="flex items-end gap-2">
                 <button type="submit" disabled={saving} className="px-4 py-2.5 bg-accent text-white rounded-xl text-sm font-semibold hover:bg-accent-hover disabled:opacity-50">
-                  {saving ? 'Saving...' : 'Save'}
+                  {saving ? 'Saving...' : editingId ? 'Update' : 'Save'}
                 </button>
                 <button type="button" onClick={closeLog} disabled={saving} className="px-4 py-2.5 border border-border rounded-xl text-sm font-semibold text-text-secondary hover:bg-surface-2 disabled:opacity-50">
                   Cancel
@@ -358,7 +383,7 @@ export default function AccountDetailClient({
                   </tr>
                 )}
                 {entries.map((entry) => (
-                  <LogRow key={entry.id} entry={entry} onSave={saveOutcome} onDelete={() => remove(entry.id)} />
+                  <LogRow key={entry.id} entry={entry} onSave={saveOutcome} onEdit={kind === 'eval' ? () => startEdit(entry) : undefined} onDelete={() => remove(entry.id)} />
                 ))}
               </tbody>
             </table>
@@ -370,10 +395,11 @@ export default function AccountDetailClient({
 }
 
 function LogRow({
-  entry, onSave, onDelete,
+  entry, onSave, onEdit, onDelete,
 }: {
   entry: LedgerEntry;
   onSave: (entry: LedgerEntry, outcome: 'passed' | 'failed' | 'ongoing', passedOn: string | null) => void;
+  onEdit?: () => void;
   onDelete: () => void;
 }) {
   const [outcome, setOutcome] = useState(storedOutcome(entry.outcome));
@@ -434,6 +460,9 @@ function LogRow({
         <span className={`tabular-nums font-semibold ${entry.type === 'payout' ? 'text-profit' : 'text-loss'}`}>
           {entry.type === 'payout' ? '+' : '-'}{money(entry.amount)}
         </span>
+        {onEdit && (
+          <button type="button" onClick={onEdit} className="ml-3 text-sm text-text-muted hover:text-text-primary">Edit</button>
+        )}
         <button type="button" onClick={onDelete} className="ml-3 text-text-muted hover:text-loss">×</button>
       </td>
     </tr>

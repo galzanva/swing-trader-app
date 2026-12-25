@@ -15,8 +15,8 @@ import {
   type ParseResult,
 } from '@/lib/journal-paste-import';
 import { pastedAccountCount } from '@/lib/copy-accounts';
-import { attachPasteRatings } from '@/lib/trade-rating';
-import { todayInTimezone } from '@/lib/trade-dates';
+import { attachPasteRatings, attachSessionNoteRatings } from '@/lib/trade-rating';
+import { journalStoredYmd, todayInTimezone } from '@/lib/trade-dates';
 
 export async function POST(request: NextRequest) {
   try {
@@ -103,6 +103,28 @@ export async function POST(request: NextRequest) {
       })),
       text,
     );
+
+    const ratingDates = [...new Set(result.trades.map((trade) => trade.entryDate).filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)))];
+    if (ratingDates.length) {
+      const sessionNotes = await prisma.sessionNote.findMany({
+        where: {
+          userId: session.user.id,
+          kind: 'trade',
+          rating: { not: null },
+          date: { in: ratingDates.map((date) => new Date(`${date}T00:00:00.000Z`)) },
+        },
+        select: { date: true, time: true, rating: true, strategy: { select: { name: true } } },
+      });
+      result.trades = attachSessionNoteRatings(
+        result.trades,
+        sessionNotes.map((note) => ({
+          date: journalStoredYmd(note.date),
+          time: note.time,
+          strategy: note.strategy?.name ?? null,
+          rating: note.rating,
+        })),
+      );
+    }
 
     const fingerprints = result.trades.map(pasteFingerprint);
     const existing = fingerprints.length
