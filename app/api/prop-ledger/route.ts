@@ -139,14 +139,43 @@ export async function PATCH(request: NextRequest) {
     const existing = await prisma.propLedgerEntry.findFirst({ where: { id, userId: session.user.id } });
     if (!existing) return NextResponse.json({ error: 'Entry not found' }, { status: 404 });
     if (existing.type !== 'eval_purchase') {
-      return NextResponse.json({ error: 'Only eval purchases have a pass or fail' }, { status: 400 });
+      return NextResponse.json({ error: 'Only eval purchases can be edited' }, { status: 400 });
     }
-    const marked = parseOutcome(body.outcome, body.passedOn, existing.date.toISOString().slice(0, 10));
-    if (marked.error) return NextResponse.json({ error: marked.error }, { status: 400 });
+
+    const data: { amount?: number; date?: Date; notes?: string | null; outcome?: string | null; passedOn?: Date | null; daysToPass?: number | null } = {};
+    if (body.amount !== undefined) {
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 });
+      }
+      data.amount = Math.round(amount * 100) / 100;
+    }
+    let startedOn = existing.date.toISOString().slice(0, 10);
+    if (body.date !== undefined) {
+      const dateStr = String(body.date || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return NextResponse.json({ error: 'Date must be YYYY-MM-DD' }, { status: 400 });
+      }
+      startedOn = dateStr;
+      data.date = new Date(`${dateStr}T00:00:00.000Z`);
+    }
+    if (body.notes !== undefined) data.notes = body.notes ? String(body.notes) : null;
+
+    if (body.outcome !== undefined || body.date !== undefined) {
+      const outcome = body.outcome !== undefined ? body.outcome : existing.outcome;
+      const passedOn = body.passedOn !== undefined
+        ? body.passedOn
+        : (existing.passedOn ? existing.passedOn.toISOString().slice(0, 10) : null);
+      const marked = parseOutcome(outcome, passedOn, startedOn);
+      if (marked.error) return NextResponse.json({ error: marked.error }, { status: 400 });
+      data.outcome = marked.outcome;
+      data.passedOn = marked.passedOn;
+      data.daysToPass = marked.daysToPass;
+    }
 
     const entry = await prisma.propLedgerEntry.update({
       where: { id },
-      data: { outcome: marked.outcome, passedOn: marked.passedOn, daysToPass: marked.daysToPass },
+      data,
     });
     return NextResponse.json({ success: true, entry });
   } catch (error: any) {
