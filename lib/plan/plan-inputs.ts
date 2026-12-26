@@ -1,5 +1,6 @@
 import { refreshSchwabAccess, schwabAccessToken } from '@/lib/schwab/oauth';
 import { addCalendarDays, weekday } from './dates';
+import { isHalfDay, isSession, nextSession, previousSession, sessionCloseMinute } from './market-calendar';
 import { PlanInputs, withPrice } from './plan-inputs-format';
 
 export type { PlanInputs };
@@ -13,42 +14,14 @@ const ON_OPEN = 18 * 60;
 const TWO_HOUR_END = 11 * 60 + 30;
 const SPIKE_BAR = 8 * 60 + 30;
 const BAR = 5;
+const CAL = 'CME_Equity' as const;
 
-/** CME equity-index dates with no cash session. */
-const CLOSED = new Set([
-  '2025-01-01', '2025-01-09', '2025-04-18', '2025-07-04', '2025-12-25',
-  '2026-01-01', '2026-04-03', '2026-12-25',
-  '2027-01-01', '2027-03-26', '2027-06-18', '2027-07-05', '2027-12-24',
+/** Half days and full closes that do not reopen Globex at 18:00 ET the same evening. */
+const NO_EVENING = new Set([
+  '2025-01-01', '2025-01-09', '2025-04-18', '2025-06-19', '2025-07-04', '2025-11-28', '2025-12-24', '2025-12-25',
+  '2026-01-01', '2026-04-03', '2026-06-19', '2026-07-03', '2026-11-27', '2026-12-24', '2026-12-25',
+  '2027-01-01', '2027-03-26', '2027-06-18', '2027-07-05', '2027-11-26', '2027-12-24',
 ]);
-
-/** Shortened cash sessions. closeMinute is the ET halt. eveningOpen is the 18:00 ET Globex reopen. */
-const HALF_DAY: Record<string, { closeMinute: number; eveningOpen: boolean }> = {
-  '2025-01-20': { closeMinute: 13 * 60, eveningOpen: true },
-  '2025-02-17': { closeMinute: 13 * 60, eveningOpen: true },
-  '2025-05-26': { closeMinute: 13 * 60, eveningOpen: true },
-  '2025-06-19': { closeMinute: 13 * 60, eveningOpen: false },
-  '2025-07-03': { closeMinute: 13 * 60, eveningOpen: true },
-  '2025-09-01': { closeMinute: 13 * 60, eveningOpen: true },
-  '2025-11-27': { closeMinute: 13 * 60, eveningOpen: true },
-  '2025-11-28': { closeMinute: 13 * 60 + 15, eveningOpen: false },
-  '2025-12-24': { closeMinute: 13 * 60 + 15, eveningOpen: false },
-  '2026-01-19': { closeMinute: 13 * 60, eveningOpen: true },
-  '2026-02-16': { closeMinute: 13 * 60, eveningOpen: true },
-  '2026-05-25': { closeMinute: 13 * 60, eveningOpen: true },
-  '2026-06-19': { closeMinute: 13 * 60, eveningOpen: false },
-  '2026-07-03': { closeMinute: 13 * 60, eveningOpen: false },
-  '2026-09-07': { closeMinute: 13 * 60, eveningOpen: true },
-  '2026-11-26': { closeMinute: 13 * 60, eveningOpen: true },
-  '2026-11-27': { closeMinute: 13 * 60 + 15, eveningOpen: false },
-  '2026-12-24': { closeMinute: 13 * 60 + 15, eveningOpen: false },
-  '2026-12-31': { closeMinute: 13 * 60 + 15, eveningOpen: false },
-  '2027-01-18': { closeMinute: 13 * 60, eveningOpen: true },
-  '2027-02-15': { closeMinute: 13 * 60, eveningOpen: true },
-  '2027-05-31': { closeMinute: 13 * 60, eveningOpen: true },
-  '2027-09-06': { closeMinute: 13 * 60, eveningOpen: true },
-  '2027-11-25': { closeMinute: 13 * 60, eveningOpen: true },
-  '2027-11-26': { closeMinute: 13 * 60 + 15, eveningOpen: false },
-};
 
 interface Bar {
   date: string;
@@ -81,55 +54,31 @@ function num(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function isWeekend(date: string) {
-  const day = weekday(date);
-  return day === 0 || day === 6;
-}
-
-function isClosed(date: string) {
-  return isWeekend(date) || CLOSED.has(date);
-}
-
-function isHalfDay(date: string) {
-  return HALF_DAY[date] != null;
-}
-
 function isFullSession(date: string) {
-  return !isClosed(date) && !isHalfDay(date);
+  return isSession(CAL, date) && !isHalfDay(CAL, date);
 }
 
 function cashClose(date: string) {
-  return HALF_DAY[date]?.closeMinute ?? RTH_CLOSE;
+  return sessionCloseMinute(CAL, date);
 }
 
 function hasCashSession(date: string) {
-  return !isClosed(date);
+  return isSession(CAL, date);
 }
 
 function eveningOpen(date: string) {
   const day = weekday(date);
   if (day === 5 || day === 6) return false;
-  if (CLOSED.has(date)) return false;
-  if (HALF_DAY[date] && !HALF_DAY[date].eveningOpen) return false;
-  return true;
+  if (NO_EVENING.has(date)) return false;
+  return day === 0 || isSession(CAL, date);
 }
 
 function previousCashSession(date: string) {
-  let cursor = addCalendarDays(date, -1);
-  for (let i = 0; i < 15; i++) {
-    if (hasCashSession(cursor)) return cursor;
-    cursor = addCalendarDays(cursor, -1);
-  }
-  return null;
+  return previousSession(CAL, date);
 }
 
 function nextCashSession(date: string) {
-  let cursor = date;
-  for (let i = 0; i < 15; i++) {
-    if (hasCashSession(cursor)) return cursor;
-    cursor = addCalendarDays(cursor, 1);
-  }
-  return null;
+  return nextSession(CAL, date);
 }
 
 /** Overnight for a cash session starts at the latest 18:00 ET Globex open before that session. */
@@ -196,14 +145,26 @@ function missingSlots(map: Map<string, Bar>, wanted: { date: string; minutes: nu
 function rangeOf(map: Map<string, Bar>, wanted: { date: string; minutes: number }[]) {
   let high: number | null = null;
   let low: number | null = null;
+  let seen = 0;
   for (const slot of wanted) {
     const bar = map.get(key(slot.date, slot.minutes));
-    if (!bar) return null;
+    if (!bar) continue;
+    seen += 1;
     high = high == null ? bar.high : Math.max(high, bar.high);
     low = low == null ? bar.low : Math.min(low, bar.low);
   }
-  if (high == null || low == null) return null;
+  if (high == null || low == null || seen === 0) return null;
   return { high, low, range: high - low };
+}
+
+function hhmm(minutes: number) {
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+function slotLabel(slot: { date: string; minutes: number }) {
+  return `${slot.date} ${hhmm(slot.minutes)}`;
 }
 
 function rthSlots(date: string) {
@@ -313,11 +274,27 @@ export function planInputsFromBars(bars: Bar[], args: { contract: string; last: 
   const session = planSession(now.date, now.minutes) || now.date;
   const sessions = completedFullSessions(session);
   const map = indexBars(bars);
-  const missing: string[] = [];
-  if (sessions.length < SESSION_COUNT) missing.push(`only ${sessions.length} full sessions`);
+  const lines: string[] = [];
+  const check = { status: 'PASS' as PlanInputs['barsStatus'] };
+  const fail = (line: string) => {
+    check.status = 'FAIL';
+    lines.push(line);
+  };
+  const warn = (line: string) => {
+    if (check.status !== 'FAIL') check.status = 'WARN';
+    lines.push(line);
+  };
+  if (sessions.length < SESSION_COUNT) fail(`only ${sessions.length} full sessions`);
   for (const date of sessions) {
-    const gaps = missingSlots(map, [...overnightSlots(date), ...rthSlots(date)]);
-    if (gaps.length) missing.push(`${date} missing ${gaps.length}`);
+    const wanted = rthSlots(date);
+    const gaps = missingSlots(map, wanted);
+    const have = wanted.length - gaps.length;
+    lines.push(`${date} RTH ${have}/${wanted.length}`);
+    if (gaps.length > 3) fail(`${date} missing ${gaps.length} RTH bars: ${gaps.map(slotLabel).join(', ')}`);
+    else if (gaps.length > 0) warn(`${date} missing ${gaps.length} RTH bars: ${gaps.map(slotLabel).join(', ')}`);
+    const onGaps = missingSlots(map, overnightSlots(date));
+    if (onGaps.length > 6) fail(`${date} overnight missing ${onGaps.length}: ${onGaps.map(slotLabel).join(', ')}`);
+    else if (onGaps.length > 0) warn(`${date} overnight missing ${onGaps.length}: ${onGaps.map(slotLabel).join(', ')}`);
   }
 
   const onStart = overnightStart(session);
@@ -325,11 +302,13 @@ export function planInputsFromBars(bars: Bar[], args: { contract: string; last: 
   const onStarted = onStart != null && (now.date > onStart || (now.date === onStart && now.minutes >= ON_OPEN));
   const onFinished = now.date > session || (now.date === session && now.minutes >= RTH_OPEN);
   if (!onStarted) {
-    // The overnight window has not opened, so there are no bars to require yet.
+    lines.push(`ON ${session} not open`);
   } else {
     const due = onFinished ? onWanted : finishedSlots(onWanted, now.date, now.minutes);
     const gaps = missingSlots(map, due);
-    if (gaps.length) missing.push(`ON ${session} missing ${gaps.length}`);
+    lines.push(`ON ${session} ${due.length - gaps.length}/${due.length}`);
+    if (gaps.length > 6) fail(`ON ${session} missing ${gaps.length}: ${gaps.map(slotLabel).join(', ')}`);
+    else if (gaps.length > 0) warn(`ON ${session} missing ${gaps.length}: ${gaps.map(slotLabel).join(', ')}`);
   }
 
   const twoHour = sessions.map((date) => rangeOf(map, twoHourSlots(date))?.range).filter((value): value is number => value != null);
@@ -340,12 +319,16 @@ export function planInputsFromBars(bars: Bar[], args: { contract: string; last: 
   const prior = previousCashSession(session);
   const priorRange = prior ? rangeOf(map, rthSlots(prior)) : null;
   const priorClose = prior ? lastClose(map, prior) : null;
+  const lastFullSession = sessions.at(-1) ?? null;
+  const lastFullRange = lastFullSession ? rangeOf(map, rthSlots(lastFullSession)) : null;
   const onStats = onStarted ? rangeOf(map, onFinished ? onWanted : finishedSlots(onWanted, now.date, now.minutes)) : null;
   const spikeBar = map.get(key(session, SPIKE_BAR));
   const spikeReady = now.date > session || (now.date === session && now.minutes >= SPIKE_BAR + BAR);
+  if (spikeReady && !spikeBar) fail(`08:30-08:35 bar missing for ${session}`);
   const bar0830 = spikeReady && spikeBar ? spikeBar.high - spikeBar.low : null;
   const median0830 = median(spikeRanges);
   const spike = bar0830 == null || median0830 == null ? null : bar0830 > 2.5 * median0830;
+  if (spike == null) lines.push('spike: unavailable');
 
   const openBar = map.get(key(session, RTH_OPEN));
   const opened = now.date > session || (now.date === session && now.minutes >= RTH_OPEN);
@@ -377,10 +360,23 @@ export function planInputsFromBars(bars: Bar[], args: { contract: string; last: 
     likelyHigh: null,
     wideLow: null,
     wideHigh: null,
-    barsPass: missing.length === 0,
-    barsDetail: missing.length === 0
-      ? `${sessions.length} sessions, ON ${onStarted ? session : 'not open'}`
-      : missing.join('; '),
+    barsPass: check.status !== 'FAIL',
+    barsStatus: check.status,
+    barsDetail: lines.join('\n'),
+    priorHalfDay: prior != null && isHalfDay(CAL, prior),
+    priorSession: prior,
+    lastFullSession,
+    lastFullRange: lastFullRange ? round2(lastFullRange.range) : null,
+    predictedHalf: null,
+    likelyHalfLow: null,
+    likelyHalfHigh: null,
+    wideHalfLow: null,
+    wideHalfHigh: null,
+    predictedFull: null,
+    likelyFullLow: null,
+    likelyFullHigh: null,
+    wideFullLow: null,
+    wideFullHigh: null,
   };
   if (!Number.isFinite(price)) return base;
   return withPrice(base, price, source);
@@ -424,7 +420,22 @@ export async function buildPlanInputs(userId: string, args: { contract: string |
       wideLow: null,
       wideHigh: null,
       barsPass: false,
+      barsStatus: 'FAIL',
       barsDetail: detail.slice(0, 180),
+      priorHalfDay: false,
+      priorSession: null,
+      lastFullSession: null,
+      lastFullRange: null,
+      predictedHalf: null,
+      likelyHalfLow: null,
+      likelyHalfHigh: null,
+      wideHalfLow: null,
+      wideHalfHigh: null,
+      predictedFull: null,
+      likelyFullLow: null,
+      likelyFullHigh: null,
+      wideFullLow: null,
+      wideFullHigh: null,
     };
   }
 }

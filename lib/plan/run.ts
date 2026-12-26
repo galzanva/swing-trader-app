@@ -152,7 +152,7 @@ export async function runPlan(userId: string, tickerRaw: string, gex?: { expiryS
 
 async function saveEsGex(userId: string, gex?: { expiryScope?: GexExpiryScope; gammaModel?: GexGammaModel }): Promise<PlanView> {
   const { report, contract } = await buildEsGex(userId, {
-    expiryScope: gex?.expiryScope ?? 'monthly',
+    expiryScope: gex?.expiryScope ?? 'all',
     gammaModel: gex?.gammaModel ?? 'intraday',
   });
   return persistEs(userId, report, contract);

@@ -1,8 +1,10 @@
 import { refreshSchwabAccess, schwabAccessToken } from '@/lib/schwab/oauth';
-import { addCalendarDays, nextWeekday, nyDate, previousWeekday, weekday } from './dates';
+import { addCalendarDays, nextWeekday, nyDate, previousWeekday } from './dates';
+import { lastCompletedSession, previousSession, sessionCloseMinute, sessionInProgress } from './market-calendar';
 import { PlanSourceError } from './errors';
 import { EsGexReport, EsLevel, formatReport } from './es-format';
 import { buildPlanInputs } from './plan-inputs';
+import { formatPlanInputs } from './plan-inputs-format';
 import {
   chooseLevels,
   GEX_THRESHOLD,
@@ -347,16 +349,14 @@ async function readBook(userId: string, symbol: string, dates: string[], now: nu
   return { contracts, roots, chainTime, spot, priorClose, oiSum, oiMax, expirations: dates.length, expiries, chainStatus, delayed, sample, oiSource };
 }
 
-function completedSession(now: number): string {
+function completedSession(now: number, calendar: 'CME_Equity' | 'NYSE'): string {
   const parts = nyParts(now);
-  return parts.minutes >= 16 * 60 ? parts.date : previousWeekday(parts.date);
+  return lastCompletedSession(calendar, parts.date, parts.minutes) ?? previousWeekday(parts.date);
 }
 
 function cashSessionOpen(now: number): boolean {
   const parts = nyParts(now);
-  const day = weekday(parts.date);
-  if (day === 0 || day === 6) return false;
-  return parts.minutes >= 9 * 60 + 30 && parts.minutes < ES_SETTLEMENT_MINUTE;
+  return sessionInProgress('NYSE', parts.date, parts.minutes);
 }
 
 function epochMs(value: unknown): number | null {
@@ -382,51 +382,55 @@ function rolledClose(quote: any, session: string, liveField: 'last' | 'regular')
   const tradeDate = timeDate(liveField === 'regular' ? quote?.regular?.regularMarketTradeTime : quote?.tradeTime);
   const live = positive(liveField === 'regular' ? quote?.regular?.regularMarketLastPrice : quote?.lastPrice);
   const close = positive(quote?.closePrice ?? quote?.quote?.closePrice);
-  const closed = String(quote?.securityStatus || quote?.quote?.securityStatus || '').toLowerCase() === 'closed';
-  if (liveField === 'last' && tradeDate === session && closed && live != null) {
+  // The expected session is already complete, so that session's last trade is the close.
+  // Schwab can leave securityStatus at Normal after a half-day close.
+  if (liveField === 'last' && tradeDate === session && live != null) {
     return { price: live, source: 'quote.lastPrice', date: tradeDate };
   }
   if (liveField === 'regular' && tradeDate === session && live != null) {
     return { price: live, source: 'regular.regularMarketLastPrice', date: tradeDate };
   }
   if (tradeDate && tradeDate > session && close != null) {
-    return { price: close, source: 'quote.closePrice', date: previousWeekday(tradeDate) };
+    return { price: close, source: 'quote.closePrice', date: previousSession('NYSE', tradeDate) ?? previousWeekday(tradeDate) };
   }
   return null;
 }
 
-function selfCheck(rows: { label: string; pass: boolean; detail: string }[]): { ok: boolean; text: string } {
+function selfCheck(rows: { label: string; pass: boolean; status?: 'PASS' | 'WARN' | 'FAIL'; detail: string }[]): { ok: boolean; text: string } {
   return {
-    ok: rows.every((row) => row.pass),
-    text: ['SELF_CHECK', ...rows.map((row) => `${row.label.padEnd(18)}${row.pass ? 'PASS' : 'FAIL'}  ${row.detail}`)].join('\n'),
+    ok: rows.every((row) => (row.status ?? (row.pass ? 'PASS' : 'FAIL')) !== 'FAIL'),
+    text: ['SELF_CHECK', ...rows.map((row) => {
+      const status = row.status ?? (row.pass ? 'PASS' : 'FAIL');
+      const [first, ...rest] = row.detail.split('\n');
+      return [`${row.label.padEnd(18)}${status}  ${first}`, ...rest.map((line) => `${''.padEnd(18)}${line}`)].join('\n');
+    })].join('\n'),
   };
 }
 
-const ES_SETTLEMENT_MINUTE = 16 * 60;
-
-/** CME equity-index settlement is 16:00 ET. An earlier settleTime is Schwab refreshing the prior settlement. */
+/** A settleTime before that session's close is Schwab still showing the prior settlement. */
 function esSettlement(quote: any, reference: any): { price: number; date: string; stamp: string; early: boolean } | null {
   const price = positive(reference?.futureSettlementPrice);
   const ms = epochMs(quote?.settleTime);
   if (price == null || ms == null) return null;
   const parts = nyParts(ms);
-  const early = parts.minutes < ES_SETTLEMENT_MINUTE;
+  const closeMinute = sessionCloseMinute('CME_Equity', parts.date);
+  const early = parts.minutes < closeMinute;
   return {
     price,
-    date: early ? previousWeekday(parts.date) : parts.date,
+    date: early ? (previousSession('CME_Equity', parts.date) ?? previousWeekday(parts.date)) : parts.date,
     stamp: parts.stamp,
     early,
   };
 }
 
-function sessionQuote(node: any, session: string): { es: { price: number; source: string; date: string }; spx: { price: number; source: string; date: string }; spy: { price: number; source: string; date: string } } | null {
+function sessionQuote(node: any, esSession: string, spxSession: string): { es: { price: number; source: string; date: string }; spx: { price: number; source: string; date: string }; spy: { price: number; source: string; date: string } } | null {
   const es = esSettlement(node.es?.quote, node.es?.reference);
-  const spx = rolledClose(node.spx?.quote, session, 'last');
+  const spx = rolledClose(node.spx?.quote, spxSession, 'last');
   const spy = rolledClose({
     closePrice: node.spy?.quote?.closePrice,
     regular: node.spy?.regular,
-  }, session, 'regular');
-  if (es == null || es.date !== session || !spx || !spy) return null;
+  }, spxSession, 'regular');
+  if (es == null || es.date !== esSession || !spx || !spy) return null;
   return {
     es: { price: es.price, source: 'reference.futureSettlementPrice', date: es.date },
     spx,
@@ -447,7 +451,7 @@ export async function buildEsGex(userId: string, options: { allExpirations?: boo
   const today = nyDate();
   const opex = nextMonthlyOpex(today);
   const now = Date.now();
-  const expiryScope: GexExpiryScope = options.expiryScope ?? (options.allExpirations ? 'all' : 'monthly');
+  const expiryScope: GexExpiryScope = options.expiryScope ?? (options.allExpirations === false ? 'monthly' : 'all');
   const gammaModel: GexGammaModel = options.gammaModel ?? 'intraday';
   const zeroDte = nyParts(now).minutes >= 16 * 60 ? nextWeekday(today) : today;
   const spxDates = await expirationDates(userId, '$SPX', zeroDte, opex, expiryScope === 'all');
@@ -482,20 +486,22 @@ export async function buildEsGex(userId: string, options: { allExpirations?: boo
   const vixNode = quoteNode(quotes.body, '$VIX');
   const es = priceOf(esNode);
   const esLast = roundQuarter(es.last ?? es.close ?? NaN);
-  const sessionDate = completedSession(now);
+  const esSession = completedSession(now, 'CME_Equity');
+  const spxSession = completedSession(now, 'NYSE');
   const settlement = esSettlement(esNode?.quote, esNode?.reference);
-  const spxClose = rolledClose(spxNode?.quote, sessionDate, 'last');
+  const spxClose = rolledClose(spxNode?.quote, spxSession, 'last');
   const chainMs = epochMs(book.chainTime);
   const ageMin = chainMs == null ? null : (now - chainMs) / 60000;
   const chainClock = chainMs == null ? null : nyParts(chainMs);
   const sessionOpen = cashSessionOpen(now);
+  const spxCloseMinute = sessionCloseMinute('NYSE', spxSession);
   const chainPass = chainClock != null && ageMin != null && (
     sessionOpen
       ? ageMin <= 15 && ageMin >= -2
-      : chainClock.date === sessionDate && chainClock.minutes >= ES_SETTLEMENT_MINUTE
+      : chainClock.date === spxSession && chainClock.minutes >= spxCloseMinute
   );
-  const settlePass = settlement != null && settlement.date === sessionDate;
-  const spxPass = spxClose != null && settlement != null && spxClose.date === settlement.date;
+  const settlePass = settlement != null && settlement.date === esSession;
+  const spxPass = spxClose != null && spxClose.date === spxSession;
   const bookPass = bookFail == null && (!proxy || options.proxy === true);
   const planInputs = await buildPlanInputs(userId, {
     contract: es.symbol,
@@ -510,19 +516,19 @@ export async function buildEsGex(userId: string, options: { allExpirations?: boo
         ? 'MISSING'
         : sessionOpen
           ? `${stamp(chainMs)} age ${Math.max(0, Math.round(ageMin))} min`
-          : `${stamp(chainMs)} ${chainPass ? 'cash close' : `expected the ${sessionDate} close`}`,
+          : `${stamp(chainMs)} ${chainPass ? 'cash close' : `expected the ${spxSession} close`}`,
     },
     {
       label: 'ES_SETTLE_DATE',
       pass: settlePass,
       detail: settlement == null
-        ? `MISSING expected ${sessionDate}`
-        : `${settlement.date} ${settlement.price.toFixed(2)}${settlement.early ? ` settleTime ${settlement.stamp}` : ''} expected ${sessionDate}`,
+        ? `MISSING expected ${esSession}`
+        : `${settlement.date} ${settlement.price.toFixed(2)}${settlement.early ? ` settleTime ${settlement.stamp}` : ''} expected ${esSession}`,
     },
     {
       label: 'SPX_CLOSE_DATE',
       pass: spxPass,
-      detail: spxClose == null ? `MISSING expected ${settlement?.date ?? sessionDate}` : `${spxClose.date} ${spxClose.price.toFixed(2)} expected ${settlement?.date ?? sessionDate}`,
+      detail: spxClose == null ? `MISSING expected ${spxSession}` : `${spxClose.date} ${spxClose.price.toFixed(2)} expected ${spxSession}`,
     },
     {
       label: 'BOOK',
@@ -531,14 +537,15 @@ export async function buildEsGex(userId: string, options: { allExpirations?: boo
     },
     {
       label: 'PLAN_BARS',
-      pass: planInputs.barsPass,
+      pass: planInputs.barsStatus !== 'FAIL',
+      status: planInputs.barsStatus,
       detail: planInputs.barsDetail,
     },
   ]);
-  if (!checked.ok) throw new PlanSourceError(checked.text);
-  const session = sessionQuote({ es: esNode, spx: spxNode, spy: spyNode }, sessionDate);
+  if (!checked.ok) throw new PlanSourceError(`${checked.text}\n\n${formatPlanInputs(planInputs)}`);
+  const session = sessionQuote({ es: esNode, spx: spxNode, spy: spyNode }, esSession, spxSession);
   if (!Number.isFinite(esLast) || !session) {
-    throw new PlanSourceError(`${checked.text}\n\nSchwab did not return the ${sessionDate} CME settlement and cash closes.`);
+    throw new PlanSourceError(`${checked.text}\n\nSchwab did not return the ${esSession} CME settlement and the ${spxSession} cash close.\n\n${formatPlanInputs(planInputs)}`);
   }
   const esPriorSettle = roundQuarter(session.es.price);
   const spxPriorClose = session.spx.price;

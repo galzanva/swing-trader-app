@@ -31,7 +31,7 @@ async function main() {
   });
   if (!user) throw new Error('Connect Schwab before running the GEX report.');
   const { report } = await buildEsGex(user.userId, {
-    expiryScope: process.argv.includes('--0dte') ? '0dte' : process.argv.includes('--all-expirations') ? 'all' : 'monthly',
+    expiryScope: process.argv.includes('--0dte') ? '0dte' : process.argv.includes('--monthly') ? 'monthly' : 'all',
     gammaModel: process.argv.includes('--naive') ? 'naive' : 'intraday',
     proxy: process.argv.includes('--proxy'),
   });
