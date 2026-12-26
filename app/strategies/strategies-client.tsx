@@ -88,6 +88,7 @@ export default function StrategiesClient() {
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -209,15 +210,18 @@ export default function StrategiesClient() {
     } catch { alert('Network error'); }
   };
 
-  const handleToggleActive = async (s: Strategy) => {
+  const handleArchive = async (s: Strategy, archive: boolean) => {
+    if (archive && !confirm(`Archive "${s.name}"? It stays on existing trades and leaves the active lists.`)) return;
     try {
-      await fetch(`/api/strategies/${s.id}`, {
+      const res = await fetch(`/api/strategies/${s.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isActive: !s.isActive }),
+        body: JSON.stringify({ isActive: !archive }),
       });
+      const data = await res.json();
+      if (!res.ok) { alert(data.error || 'Failed to update strategy'); return; }
       fetchStrategies();
-    } catch { /* */ }
+    } catch { alert('Network error'); }
   };
 
   const tradeTypeBadge = (t: string) => {
@@ -423,94 +427,132 @@ export default function StrategiesClient() {
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
-          {strategies.map(s => {
-            const criteria = (s.criteria as CriteriaData | null) || EMPTY_CRITERIA;
-            return (
-              <div
-                key={s.id}
-                className={`bg-surface-1 border rounded-xl p-5 transition-colors ${
-                  s.isActive ? 'border-border' : 'border-border opacity-60'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <h3 className="text-base font-semibold text-text-primary">{s.name}</h3>
-                      {tradeTypeBadge(s.tradeType)}
-                      {!s.isActive && (
-                        <span className="inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full bg-surface-3 text-text-muted">
-                          INACTIVE
+        <div className="space-y-6">
+          {strategies.every((s) => !s.isActive) && (
+            <div className="bg-surface-1 border border-border rounded-xl p-8 text-center">
+              <p className="text-text-secondary mb-1">No active strategies</p>
+              <p className="text-text-muted text-sm">Archived strategies stay on old trades. Unarchive one to use it again.</p>
+            </div>
+          )}
+          <div className="space-y-3">
+            {strategies.filter((s) => s.isActive).map(s => {
+              const criteria = (s.criteria as CriteriaData | null) || EMPTY_CRITERIA;
+              return (
+                <div key={s.id} className="bg-surface-1 border border-border rounded-xl p-5 transition-colors">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap mb-1">
+                        <h3 className="text-base font-semibold text-text-primary">{s.name}</h3>
+                        {tradeTypeBadge(s.tradeType)}
+                        <span className="text-xs text-text-muted">
+                          {s._count.trades} trade{s._count.trades !== 1 ? 's' : ''}
                         </span>
+                      </div>
+                      {s.description && (
+                        <p className="text-sm text-text-secondary mb-2 whitespace-pre-wrap">{s.description}</p>
                       )}
-                      <span className="text-xs text-text-muted">
-                        {s._count.trades} trade{s._count.trades !== 1 ? 's' : ''}
-                      </span>
-                    </div>
-                    {s.description && (
-                      <p className="text-sm text-text-secondary mb-2 whitespace-pre-wrap">{s.description}</p>
-                    )}
-                    <ChecklistView sections={criteria.checklist || []} />
+                      <ChecklistView sections={criteria.checklist || []} />
 
-                    {/* Criteria summary */}
-                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
-                      {!criteria.checklist?.length && criteria.entry_rules?.length > 0 && (
-                        <div>
-                          <span className="text-profit font-medium">Entry: </span>
-                          <span className="text-text-muted">{criteria.entry_rules.join(' · ')}</span>
-                        </div>
-                      )}
-                      {!criteria.checklist?.length && criteria.exit_rules?.length > 0 && (
-                        <div>
-                          <span className="text-loss font-medium">Exit: </span>
-                          <span className="text-text-muted">{criteria.exit_rules.join(' · ')}</span>
-                        </div>
-                      )}
-                      {(criteria.indicators || []).length > 0 && (
-                        <div>
-                          <span className="text-accent font-medium">Indicators: </span>
-                          <span className="text-text-muted">{criteria.indicators.join(', ')}</span>
-                        </div>
-                      )}
-                      {(criteria.timeframes || []).length > 0 && (
-                        <div>
-                          <span className="text-text-secondary font-medium">TF: </span>
-                          <span className="text-text-muted">{criteria.timeframes.join(', ')}</span>
-                        </div>
-                      )}
+                      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
+                        {!criteria.checklist?.length && criteria.entry_rules?.length > 0 && (
+                          <div>
+                            <span className="text-profit font-medium">Entry: </span>
+                            <span className="text-text-muted">{criteria.entry_rules.join(' · ')}</span>
+                          </div>
+                        )}
+                        {!criteria.checklist?.length && criteria.exit_rules?.length > 0 && (
+                          <div>
+                            <span className="text-loss font-medium">Exit: </span>
+                            <span className="text-text-muted">{criteria.exit_rules.join(' · ')}</span>
+                          </div>
+                        )}
+                        {(criteria.indicators || []).length > 0 && (
+                          <div>
+                            <span className="text-accent font-medium">Indicators: </span>
+                            <span className="text-text-muted">{criteria.indicators.join(', ')}</span>
+                          </div>
+                        )}
+                        {(criteria.timeframes || []).length > 0 && (
+                          <div>
+                            <span className="text-text-secondary font-medium">TF: </span>
+                            <span className="text-text-muted">{criteria.timeframes.join(', ')}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Actions */}
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      onClick={() => handleToggleActive(s)}
-                      title={s.isActive ? 'Deactivate' : 'Activate'}
-                      className={`p-1.5 rounded-lg text-xs transition-colors ${
-                        s.isActive
-                          ? 'text-profit hover:bg-profit/10'
-                          : 'text-text-muted hover:bg-surface-2'
-                      }`}
-                    >
-                      {s.isActive ? '●' : '○'}
-                    </button>
-                    <button
-                      onClick={() => openEdit(s)}
-                      className="px-2.5 py-1.5 text-accent hover:bg-accent/10 rounded-lg text-xs transition-colors"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => handleDelete(s.id, s.name)}
-                      className="px-2.5 py-1.5 text-loss hover:bg-loss/10 rounded-lg text-xs transition-colors"
-                    >
-                      Delete
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => handleArchive(s, true)}
+                        className="px-2.5 py-1.5 text-text-secondary hover:bg-surface-2 rounded-lg text-xs transition-colors"
+                      >
+                        Archive
+                      </button>
+                      <button
+                        onClick={() => openEdit(s)}
+                        className="px-2.5 py-1.5 text-accent hover:bg-accent/10 rounded-lg text-xs transition-colors"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(s.id, s.name)}
+                        className="px-2.5 py-1.5 text-loss hover:bg-loss/10 rounded-lg text-xs transition-colors"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+
+          {strategies.some((s) => !s.isActive) && (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowArchived((open) => !open)}
+                className="text-sm text-text-muted hover:text-text-primary transition-colors"
+              >
+                {showArchived ? 'Hide archived' : `Archived (${strategies.filter((s) => !s.isActive).length})`}
+              </button>
+              {showArchived && strategies.filter((s) => !s.isActive).map(s => (
+                <div key={s.id} className="bg-surface-1 border border-border rounded-xl p-5 opacity-70">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap mb-1">
+                        <h3 className="text-base font-semibold text-text-primary">{s.name}</h3>
+                        {tradeTypeBadge(s.tradeType)}
+                        <span className="inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full bg-surface-3 text-text-muted">
+                          ARCHIVED
+                        </span>
+                        <span className="text-xs text-text-muted">
+                          {s._count.trades} trade{s._count.trades !== 1 ? 's' : ''}
+                        </span>
+                      </div>
+                      {s.description && (
+                        <p className="text-sm text-text-secondary whitespace-pre-wrap">{s.description}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => handleArchive(s, false)}
+                        className="px-2.5 py-1.5 text-accent hover:bg-accent/10 rounded-lg text-xs transition-colors"
+                      >
+                        Unarchive
+                      </button>
+                      <button
+                        onClick={() => handleDelete(s.id, s.name)}
+                        className="px-2.5 py-1.5 text-loss hover:bg-loss/10 rounded-lg text-xs transition-colors"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

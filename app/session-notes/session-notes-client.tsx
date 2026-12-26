@@ -6,7 +6,7 @@ import { TradeRatingPicker } from '@/app/components/trade-rating';
 import { goldenStars, tradeRating } from '@/lib/trade-rating';
 
 type Section = { title: string; items: string[] };
-type Strategy = { id: string; name: string; criteria: { checklist?: Section[]; entry_rules?: string[] } | null };
+type Strategy = { id: string; name: string; isActive: boolean; criteria: { checklist?: Section[]; entry_rules?: string[] } | null };
 type NoteKind = 'trade' | 'plan' | 'summary';
 type Note = {
   id: string;
@@ -256,8 +256,8 @@ export default function SessionNotesClient() {
                     className="flex-1 min-w-[16rem] px-3 py-2 bg-surface-2 border border-border rounded-xl text-text-primary"
                   >
                     <option value="">No strategy</option>
-                    {strategies.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
+                    {strategies.filter((s) => s.isActive || s.id === note.strategyId).map((s) => (
+                      <option key={s.id} value={s.id}>{s.isActive ? s.name : `${s.name} (archived)`}</option>
                     ))}
                   </select>
                 )}
