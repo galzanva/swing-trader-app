@@ -8,7 +8,9 @@ type Limits = {
   dayStop: number | null;
   lossStreak: number | null;
   maxContracts: number | null;
+  capsByRoot?: Record<string, number>;
   riskPerTrade: number | null;
+  dayStopAcrossAccounts?: boolean;
   bannedRoots: string[];
   openWindow: { maxTrades: number; minutes: number } | null;
 };
@@ -29,9 +31,11 @@ function money(n: number) {
 
 function limitsLine(l: Limits) {
   const parts: string[] = [];
-  if (l.dayStop) parts.push(`day stop -$${l.dayStop}`);
+  if (l.dayStop) parts.push(`day stop -$${l.dayStop}${l.dayStopAcrossAccounts ? ' across all accounts' : ''}`);
   if (l.lossStreak) parts.push(`stop after ${l.lossStreak} losses in a row`);
-  if (l.maxContracts) parts.push(`max ${l.maxContracts} contracts`);
+  if (l.capsByRoot && Object.keys(l.capsByRoot).length) {
+    parts.push(Object.entries(l.capsByRoot).map(([root, cap]) => `max ${cap} ${root}`).join(', '));
+  } else if (l.maxContracts) parts.push(`max ${l.maxContracts} contracts`);
   if (l.riskPerTrade) parts.push(`loss capped at $${l.riskPerTrade} a trade`);
   if (l.bannedRoots.length) parts.push(`no ${l.bannedRoots.join('/')} trades`);
   if (l.openWindow) {

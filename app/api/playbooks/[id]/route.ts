@@ -3,10 +3,10 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db/prisma';
 import { nyDate } from '@/lib/plan/dates';
-import { replacePlaybookRules, replacePlaybookStrategies, setActivePlaybook } from '@/lib/playbooks';
+import { replacePlaybookRules, replacePlaybookStrategies, ruleCoversDate, setActivePlaybook } from '@/lib/playbooks';
 
 const include = {
-  rules: { where: { retiredOn: null }, orderBy: { sortOrder: 'asc' as const } },
+  rules: { orderBy: { sortOrder: 'asc' as const } },
   strategies: { include: { strategy: { select: { id: true, name: true } } } },
 };
 
@@ -43,7 +43,11 @@ export async function PUT(
   }
 
   const playbook = await prisma.playbook.findUnique({ where: { id }, include });
-  return NextResponse.json({ success: true, playbook });
+  const today = nyDate();
+  return NextResponse.json({
+    success: true,
+    playbook: playbook ? { ...playbook, rules: playbook.rules.filter((rule) => ruleCoversDate(rule, today)) } : playbook,
+  });
 }
 
 export async function DELETE(

@@ -18,10 +18,14 @@ export function ruleCoversDate(
 }
 
 export async function replacePlaybookRules(playbookId: string, lines: string[], asOf?: string | null) {
-  const existing = await prisma.playbookRule.findMany({
-    where: { playbookId, retiredOn: null },
+  const stored = await prisma.playbookRule.findMany({
+    where: { playbookId },
     orderBy: { sortOrder: 'asc' },
   });
+  // Edit the wording in force on asOf. A rule that starts later stays scheduled.
+  const existing = asOf
+    ? stored.filter((rule) => ruleCoversDate(rule, asOf))
+    : stored.filter((rule) => rule.retiredOn == null);
   const used = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i];
@@ -32,12 +36,15 @@ export async function replacePlaybookRules(playbookId: string, lines: string[], 
         await prisma.playbookRule.update({ where: { id: match.id }, data: { sortOrder: i } });
       }
     } else {
+      // Keep a scheduled end date when today's wording is edited before the next rule starts.
+      const predecessor = existing.find((r) => r.sortOrder === i && r.retiredOn);
       const created = await prisma.playbookRule.create({
         data: {
           playbookId,
           text,
           sortOrder: i,
           effectiveFrom: asOf ? journalDay(asOf) : null,
+          retiredOn: predecessor?.retiredOn ?? null,
         },
       });
       used.add(created.id);
@@ -89,7 +96,9 @@ export type RuleLimits = {
   dayStop: number | null;
   lossStreak: number | null;
   maxContracts: number | null;
+  capsByRoot: Record<string, number>;
   riskPerTrade: number | null;
+  dayStopAcrossAccounts: boolean;
   bannedRoots: string[];
   /** Max trades allowed in the first `minutes` after the 9:30 ET cash open. */
   openWindow: { maxTrades: number; minutes: number } | null;
@@ -106,17 +115,26 @@ function amount(raw: string) {
 /** Pulls the numbers the replay can enforce out of free-text rules. */
 export function ruleLimits(texts: string[]): RuleLimits {
   const limits: RuleLimits = {
-    dayStop: null, lossStreak: null, maxContracts: null, riskPerTrade: null, bannedRoots: [], openWindow: null,
+    dayStop: null, lossStreak: null, maxContracts: null, capsByRoot: {}, riskPerTrade: null, dayStopAcrossAccounts: false, bannedRoots: [], openWindow: null,
   };
   for (const text of texts) {
     const dayStop = text.match(/day\s*stop[^\d$]*-?\s*\$\s*(\d[\d,]*(?:\.\d+)?)/i)
       || text.match(/(?:max(?:imum)?\s+)?daily\s+loss[^\d$]*-?\s*\$\s*(\d[\d,]*(?:\.\d+)?)/i);
     if (dayStop) limits.dayStop ??= amount(dayStop[1]);
+    if (dayStop && /across all accounts/i.test(text)) limits.dayStopAcrossAccounts = true;
     const streak = text.match(/(\d+)\s+loss(?:es)?\s+in\s+a\s+row/i);
     if (streak) limits.lossStreak ??= amount(streak[1]);
-    const cap = text.match(/(?:hard\s+)?cap(?:\s+of)?\s+(\d+)\s*(?:contracts?|[A-Z]{2,4}\b)/i)
-      || text.match(/max(?:imum)?\s+(\d+)\s+(?:contracts?|[A-Z]{2,4}\b)/i);
-    if (cap) limits.maxContracts ??= amount(cap[1]);
+    const splitCap = text.match(/hard\s+cap\s+(\d+)\s*MES\s+or\s+(\d+)\s*MNQ/i);
+    if (splitCap) {
+      const mes = amount(splitCap[1]);
+      const mnq = amount(splitCap[2]);
+      if (mes) limits.capsByRoot.MES ??= mes;
+      if (mnq) limits.capsByRoot.MNQ ??= mnq;
+    } else {
+      const cap = text.match(/(?:hard\s+)?cap(?:\s+of)?\s+(\d+)\s*(?:contracts?|[A-Z]{2,4}\b)/i)
+        || text.match(/max(?:imum)?\s+(\d+)\s+(?:contracts?|[A-Z]{2,4}\b)/i);
+      if (cap) limits.maxContracts ??= amount(cap[1]);
+    }
     const risk = text.match(/risk\s+\$\s*(\d[\d,]*(?:\.\d+)?)\s+(?:per|a|each)\s+trade/i);
     if (risk) limits.riskPerTrade ??= amount(risk[1]);
     const opening = text.match(/no more than\s+(\d+)\s+trades?\s+during\s+(?:the\s+)?first\s+(\d+)\s+minutes/i);
@@ -135,7 +153,7 @@ export function ruleLimits(texts: string[]): RuleLimits {
 
 function limitsActive(limits: RuleLimits) {
   return Boolean(
-    limits.dayStop || limits.lossStreak || limits.maxContracts || limits.riskPerTrade
+    limits.dayStop || limits.lossStreak || limits.maxContracts || Object.keys(limits.capsByRoot).length || limits.riskPerTrade
     || limits.bannedRoots.length || limits.openWindow,
   );
 }
@@ -147,12 +165,13 @@ function minutesAfterRthOpen(entryTime: string | null): number | null {
   return Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(m[3]) / 60 : 0) - RTH_OPEN_MINUTES;
 }
 
-type ReplayTrade = { entryTime: string | null; profitLoss: number | null; ticker: string; filledQty: number | null };
+type ReplayTrade = { entryTime: string | null; profitLoss: number | null; ticker: string; filledQty: number | null; fundedAccounts?: number | null };
 
 /** What the day would have paid if the limits passed in had been respected. The caller decides which rules those are. */
 export function replayWithRules(trades: ReplayTrade[], limits: RuleLimits): number {
   const ordered = [...trades].sort((a, b) => (a.entryTime || '99').localeCompare(b.entryTime || '99'));
   let total = 0;
+  let oneAccount = 0;
   let streak = 0;
   let windowCount = 0;
   for (const t of ordered) {
@@ -164,15 +183,21 @@ export function replayWithRules(trades: ReplayTrade[], limits: RuleLimits): numb
     }
     let pnl = t.profitLoss ?? 0;
     const qty = t.filledQty ?? 0;
-    if (limits.maxContracts && qty > limits.maxContracts) pnl *= limits.maxContracts / qty;
+    const root = futuresRoot(t.ticker.toUpperCase());
+    const cap = limits.capsByRoot[root] ?? limits.maxContracts;
+    if (cap && qty > cap) pnl *= cap / qty;
     if (limits.riskPerTrade && pnl < -limits.riskPerTrade) pnl = -limits.riskPerTrade;
-    if (limits.dayStop && total + pnl < -limits.dayStop) pnl = -limits.dayStop - total;
-    total += pnl;
+    const accounts = limits.dayStopAcrossAccounts ? Math.max(1, t.fundedAccounts ?? 1) : 1;
+    let scaled = pnl * accounts;
+    if (limits.dayStop && total + scaled < -limits.dayStop) scaled = -limits.dayStop - total;
+    pnl = scaled / accounts;
+    total += scaled;
+    oneAccount += pnl;
     streak = pnl < 0 ? streak + 1 : 0;
     if (limits.dayStop && total <= -limits.dayStop) break;
     if (limits.lossStreak && streak >= limits.lossStreak) break;
   }
-  return Math.round(total * 100) / 100;
+  return Math.round(oneAccount * 100) / 100;
 }
 
 export async function playbookDiscipline(
@@ -230,6 +255,7 @@ export async function playbookDiscipline(
     entryTime: string | null;
     filledQty: number | null;
     profitLoss: number | null;
+    fundedAccounts: number | null;
     ticker: string;
     strategy: string | null;
     strategyId: string | null;
@@ -251,6 +277,7 @@ export async function playbookDiscipline(
         entryTime: true,
         filledQty: true,
         profitLoss: true,
+        fundedAccounts: true,
         ticker: true,
         strategy: true,
         strategyId: true,

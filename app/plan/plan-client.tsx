@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { gexPayload } from '@/lib/plan/brief';
 import { applyLast, EsGexReport } from '@/lib/plan/es-format';
+import { formatPlanInputs } from '@/lib/plan/plan-inputs-format';
 import { readPlan } from '@/lib/plan/engine';
 import { GexExpiryScope, GexGammaModel } from '@/lib/plan/gex-math';
 import { PLAN_TICKERS, PlanLevel, PlanTicker, PlanView, Regime } from '@/lib/plan/types';
@@ -390,6 +391,9 @@ function PlanResult({
             zone={plan.zone}
           />
         </div>
+        {shown?.planInputs && (
+          <pre className="bg-surface-1 border border-border rounded-2xl p-4 text-xs text-text-primary whitespace-pre-wrap overflow-x-auto">{formatPlanInputs(shown.planInputs)}</pre>
+        )}
         {!shown && <div className="bg-surface-1 border border-border rounded-2xl p-4">
           <h2 className="text-sm font-semibold text-text-primary mb-3">If / then</h2>
           <ol className="space-y-3 text-sm text-text-secondary list-decimal pl-4">
