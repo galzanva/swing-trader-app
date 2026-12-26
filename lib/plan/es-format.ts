@@ -1,4 +1,5 @@
 import { regimeAt, roundQuarter } from './gex-math';
+import { formatPlanInputs, PlanInputs, pricePlanInputs } from './plan-inputs-format';
 
 export interface EsLevel {
   es: number;
@@ -64,6 +65,7 @@ export interface EsGexReport {
     overnightVwap: number | null;
   };
   selfCheck?: string;
+  planInputs?: PlanInputs;
   text: string;
 }
 
@@ -142,6 +144,7 @@ export function formatReport(report: Omit<EsGexReport, 'text'>): string {
     field('ON_HIGH', px(report.structure.overnightHigh)),
     field('ON_LOW', px(report.structure.overnightLow)),
     field('ON_VWAP', px(report.structure.overnightVwap)),
+    ...(report.planInputs ? ['', formatPlanInputs(report.planInputs)] : []),
   ];
   return lines.join('\n');
 }
@@ -158,6 +161,7 @@ export function applyLast(report: EsGexReport, esLast: number): EsGexReport {
       ...level,
       distance: Number((level.es - last).toFixed(2)),
     })),
+    planInputs: report.planInputs ? pricePlanInputs(report.planInputs, last) : report.planInputs,
   };
   return { ...next, text: formatReport(next) };
 }

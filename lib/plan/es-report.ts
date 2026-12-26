@@ -2,6 +2,7 @@ import { refreshSchwabAccess, schwabAccessToken } from '@/lib/schwab/oauth';
 import { addCalendarDays, nextWeekday, nyDate, previousWeekday, weekday } from './dates';
 import { PlanSourceError } from './errors';
 import { EsGexReport, EsLevel, formatReport } from './es-format';
+import { buildPlanInputs } from './plan-inputs';
 import {
   chooseLevels,
   GEX_THRESHOLD,
@@ -496,6 +497,11 @@ export async function buildEsGex(userId: string, options: { allExpirations?: boo
   const settlePass = settlement != null && settlement.date === sessionDate;
   const spxPass = spxClose != null && settlement != null && spxClose.date === settlement.date;
   const bookPass = bookFail == null && (!proxy || options.proxy === true);
+  const planInputs = await buildPlanInputs(userId, {
+    contract: es.symbol,
+    last: Number.isFinite(esLast) ? esLast : (es.last ?? es.close ?? NaN),
+    now,
+  });
   const checked = selfCheck([
     {
       label: 'CHAIN_TIME',
@@ -522,6 +528,11 @@ export async function buildEsGex(userId: string, options: { allExpirations?: boo
       label: 'BOOK',
       pass: bookPass,
       detail: bookFail ?? (proxy ? 'SPY PROXY' : 'SPX'),
+    },
+    {
+      label: 'PLAN_BARS',
+      pass: planInputs.barsPass,
+      detail: planInputs.barsDetail,
     },
   ]);
   if (!checked.ok) throw new PlanSourceError(checked.text);
@@ -623,6 +634,7 @@ export async function buildEsGex(userId: string, options: { allExpirations?: boo
     },
     vix: positive(vixNode?.quote?.lastPrice, vixNode?.quote?.mark),
     structure: await esStructure(userId),
+    planInputs,
   };
   const full = { ...report, text: formatReport(report) };
   const symbol = es.symbol ?? '/ES';
