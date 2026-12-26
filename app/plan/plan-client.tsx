@@ -61,7 +61,7 @@ export default function PlanClient() {
   const [localHost, setLocalHost] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [expiryScope, setExpiryScope] = useState<GexExpiryScope>('monthly');
+  const [expiryScope, setExpiryScope] = useState<GexExpiryScope>('all');
   const [gammaModel, setGammaModel] = useState<GexGammaModel>('intraday');
 
   useEffect(() => {

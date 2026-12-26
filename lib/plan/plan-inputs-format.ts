@@ -24,7 +24,22 @@ export interface PlanInputs {
   wideLow: number | null;
   wideHigh: number | null;
   barsPass: boolean;
+  barsStatus: 'PASS' | 'WARN' | 'FAIL';
   barsDetail: string;
+  priorHalfDay: boolean;
+  priorSession: string | null;
+  lastFullSession: string | null;
+  lastFullRange: number | null;
+  predictedHalf: number | null;
+  likelyHalfLow: number | null;
+  likelyHalfHigh: number | null;
+  wideHalfLow: number | null;
+  wideHalfHigh: number | null;
+  predictedFull: number | null;
+  likelyFullLow: number | null;
+  likelyFullHigh: number | null;
+  wideFullLow: number | null;
+  wideFullHigh: number | null;
 }
 
 function round2(value: number) {
@@ -40,7 +55,7 @@ export function withPrice(inputs: PlanInputs, price: number, source: 'last' | 'o
   const gap = inputs.priorRthClose == null ? null : price - inputs.priorRthClose;
   const gapRatio = gap == null || inputs.medianDayRange == null || inputs.medianDayRange === 0
     ? null
-    : gap / inputs.medianDayRange;
+    : Math.abs(gap) / inputs.medianDayRange;
   const onPositionPct = inputs.onHigh == null || inputs.onLow == null || inputs.onHigh === inputs.onLow
     ? null
     : ((price - inputs.onLow) / (inputs.onHigh - inputs.onLow)) * 100;
@@ -54,6 +69,24 @@ export function withPrice(inputs: PlanInputs, price: number, source: 'last' | 'o
     gapRatio,
   });
   const predicted = raw == null ? null : round2(raw);
+  const fullRaw = inputs.priorHalfDay ? predict({
+    m: inputs.m,
+    onRange: inputs.onRange,
+    medianOn: inputs.medianOn,
+    priorRthRange: inputs.lastFullRange,
+    medianDayRange: inputs.medianDayRange,
+    spike: inputs.spike,
+    gapRatio,
+  }) : null;
+  const predictedFull = fullRaw == null ? null : round2(fullRaw);
+  const bands = (value: number | null) => ({
+    likelyLow: value == null ? null : round2(value * 0.77),
+    likelyHigh: value == null ? null : round2(value * 1.27),
+    wideLow: value == null ? null : round2(value * 0.62),
+    wideHigh: value == null ? null : round2(value * 1.59),
+  });
+  const halfBands = bands(inputs.priorHalfDay ? predicted : null);
+  const fullBands = bands(predictedFull);
   return {
     ...inputs,
     price: round2(price),
@@ -66,6 +99,16 @@ export function withPrice(inputs: PlanInputs, price: number, source: 'last' | 'o
     likelyHigh: predicted == null ? null : round2(predicted * 1.27),
     wideLow: predicted == null ? null : round2(predicted * 0.62),
     wideHigh: predicted == null ? null : round2(predicted * 1.59),
+    predictedHalf: inputs.priorHalfDay ? predicted : null,
+    likelyHalfLow: halfBands.likelyLow,
+    likelyHalfHigh: halfBands.likelyHigh,
+    wideHalfLow: halfBands.wideLow,
+    wideHalfHigh: halfBands.wideHigh,
+    predictedFull,
+    likelyFullLow: fullBands.likelyLow,
+    likelyFullHigh: fullBands.likelyHigh,
+    wideFullLow: fullBands.wideLow,
+    wideFullHigh: fullBands.wideHigh,
   };
 }
 
@@ -99,6 +142,11 @@ function px(value: number | null, digits = 2) {
   return value.toFixed(digits);
 }
 
+function band(low: number | null, high: number | null) {
+  if (low == null || high == null) return 'MISSING';
+  return `${low.toFixed(2)} ${high.toFixed(2)}`;
+}
+
 export function formatPlanInputs(inputs: PlanInputs) {
   const lines = [
     'PLAN INPUTS',
@@ -113,7 +161,9 @@ export function formatPlanInputs(inputs: PlanInputs) {
     `MEDIAN_DAY_RANGE  ${px(inputs.medianDayRange)}`,
     `BAR_0830_RANGE    ${px(inputs.bar0830)}`,
     `MEDIAN_0830       ${px(inputs.median0830)}`,
-    `SPIKE             ${inputs.spike == null ? 'MISSING' : inputs.spike ? 'YES' : 'NO'}`,
+    `PRIOR_SESSION     ${inputs.priorSession ?? 'MISSING'}`,
+    `PRIOR_HALF_DAY    ${inputs.priorHalfDay ? 'YES' : 'NO'}`,
+    `SPIKE             ${inputs.spike == null ? 'spike: unavailable' : inputs.spike ? 'YES' : 'NO'}`,
     `PRICE             ${px(inputs.price)}`,
     `PRICE_SOURCE      ${inputs.priceSource === 'open0930' ? '09:30 open' : inputs.priceSource === 'last' ? 'last' : 'MISSING'}`,
     `PRIOR_RTH_CLOSE   ${px(inputs.priorRthClose)}`,
@@ -122,9 +172,20 @@ export function formatPlanInputs(inputs: PlanInputs) {
     `ON_HIGH           ${px(inputs.onHigh)}`,
     `ON_LOW            ${px(inputs.onLow)}`,
     `ON_POSITION_PCT   ${px(inputs.onPositionPct, 1)}`,
-    `PRED_2H           ${px(inputs.predicted)}`,
-    `LIKELY            ${inputs.likelyLow == null || inputs.likelyHigh == null ? 'MISSING' : `${inputs.likelyLow.toFixed(2)} ${inputs.likelyHigh.toFixed(2)}`}`,
-    `WIDE              ${inputs.wideLow == null || inputs.wideHigh == null ? 'MISSING' : `${inputs.wideLow.toFixed(2)} ${inputs.wideHigh.toFixed(2)}`}`,
+    ...(inputs.priorHalfDay ? [
+      `PRED_2H_HALFDAY   ${px(inputs.predictedHalf)}`,
+      `LIKELY_HALFDAY    ${band(inputs.likelyHalfLow, inputs.likelyHalfHigh)}`,
+      `WIDE_HALFDAY      ${band(inputs.wideHalfLow, inputs.wideHalfHigh)}`,
+      `LAST_FULL_SESSION ${inputs.lastFullSession ?? 'MISSING'}`,
+      `LAST_FULL_RANGE   ${px(inputs.lastFullRange)}`,
+      `PRED_2H_LASTFULL  ${px(inputs.predictedFull)}`,
+      `LIKELY_LASTFULL   ${band(inputs.likelyFullLow, inputs.likelyFullHigh)}`,
+      `WIDE_LASTFULL     ${band(inputs.wideFullLow, inputs.wideFullHigh)}`,
+    ] : [
+      `PRED_2H           ${px(inputs.predicted)}`,
+      `LIKELY            ${band(inputs.likelyLow, inputs.likelyHigh)}`,
+      `WIDE              ${band(inputs.wideLow, inputs.wideHigh)}`,
+    ]),
   ];
   return lines.join('\n');
 }
