@@ -153,11 +153,11 @@ export async function GET(request: NextRequest) {
       }),
       prisma.strategy.findMany({
         where: { userId: session.user.id },
-        select: { id: true, name: true },
+        select: { id: true, name: true, isActive: true },
       }),
       prisma.tradeStrategy.findMany({
         where: { trade: { userId: session.user.id } },
-        select: { tradeId: true, strategy: { select: { name: true } } },
+        select: { tradeId: true, strategy: { select: { name: true, isActive: true } } },
       }),
     ]);
 
@@ -167,6 +167,9 @@ export async function GET(request: NextRequest) {
 
     const officialById = new Map(officialStrategies.map(s => [s.id, s.name]));
     const officialByName = new Map(officialStrategies.map(s => [s.name.trim().toLowerCase(), s.name]));
+    const archivedNames = new Set(
+      officialStrategies.filter(s => !s.isActive).map(s => s.name.trim().toLowerCase()),
+    );
 
     const officialStrategyLabel = (t: { strategy?: string | null; strategyId?: string | null }) => {
       if (t.strategyId && officialById.has(t.strategyId)) return officialById.get(t.strategyId)!;
@@ -183,17 +186,32 @@ export async function GET(request: NextRequest) {
     const swingTrades = trades.filter(t => t.tradeType === 'swing');
 
     const labelsByTrade = new Map<string, string[]>();
+    const archivedOnlyTrades = new Set<string>();
     for (const link of strategyLinks) {
+      if (!link.strategy.isActive) {
+        archivedOnlyTrades.add(link.tradeId);
+        continue;
+      }
       const list = labelsByTrade.get(link.tradeId) || [];
       list.push(link.strategy.name);
       labelsByTrade.set(link.tradeId, list);
     }
 
-    // By strategy — a trade tagged with several strategies counts in each
+    // By strategy — a trade tagged with several strategies counts in each.
+    // Archived strategies stay on the trade and drop out of this breakdown.
     const stratMap = new Map<string, any[]>();
     for (const t of trades) {
       const linked = labelsByTrade.get(t.id);
-      const keys = linked?.length ? [...new Set(linked)] : [officialStrategyLabel(t)];
+      let keys: string[];
+      if (linked?.length) {
+        keys = [...new Set(linked)];
+      } else if (archivedOnlyTrades.has(t.id)) {
+        continue;
+      } else {
+        const label = officialStrategyLabel(t);
+        if (label !== 'No Strategy' && archivedNames.has(label.trim().toLowerCase())) continue;
+        keys = [label];
+      }
       for (const key of keys) {
         if (!stratMap.has(key)) stratMap.set(key, []);
         stratMap.get(key)!.push(t);

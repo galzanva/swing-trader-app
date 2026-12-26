@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import PlaybookDiscipline from './playbook-discipline';
 
-type Strategy = { id: string; name: string };
+type Strategy = { id: string; name: string; isActive: boolean };
 type Rule = { id: string; text: string; sortOrder: number };
 type Playbook = {
   id: string;
@@ -35,7 +35,7 @@ export default function PlaybookClient() {
       fetch('/api/strategies').then((r) => r.json()),
     ]);
     if (pb.success) setPlaybooks(pb.playbooks);
-    if (st.success) setStrategies(st.strategies.map((s: Strategy) => ({ id: s.id, name: s.name })));
+    if (st.success) setStrategies(st.strategies.map((s: Strategy) => ({ id: s.id, name: s.name, isActive: s.isActive })));
     setLoading(false);
   }, []);
 
@@ -188,10 +188,10 @@ export default function PlaybookClient() {
                 <div>
                   <div className="text-sm text-text-secondary mb-2">Strategies in this playbook</div>
                   <div className="max-h-40 overflow-y-auto rounded-xl border border-border bg-surface-2 p-2 space-y-1">
-                    {strategies.map((s) => (
+                    {strategies.filter((s) => s.isActive || strategyIds.includes(s.id)).map((s) => (
                       <label key={s.id} className="flex items-center gap-2 px-2 py-1 text-sm text-text-secondary">
                         <input type="checkbox" checked={strategyIds.includes(s.id)} onChange={() => toggleStrategy(s.id)} />
-                        {s.name}
+                        {s.isActive ? s.name : `${s.name} (archived)`}
                       </label>
                     ))}
                   </div>

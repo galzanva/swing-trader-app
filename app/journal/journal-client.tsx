@@ -210,7 +210,7 @@ export default function JournalClient({ session }: JournalClientProps) {
   const [exitReason, setExitReason] = useState('');
 
   // Strategies from DB
-  const [dbStrategies, setDbStrategies] = useState<{ id: string; name: string; tradeType: string }[]>([]);
+  const [dbStrategies, setDbStrategies] = useState<{ id: string; name: string; tradeType: string; isActive: boolean }[]>([]);
   // Broker accounts from DB
   const [brokerAccounts, setBrokerAccounts] = useState<{ slug: string; name: string }[]>([]);
 
@@ -345,16 +345,17 @@ export default function JournalClient({ session }: JournalClientProps) {
     trades.some(t => tradeStrategyNames(t).length === 0),
   [trades]);
 
-  const strategyChoices = useMemo(() => {
-    const all = new Set<string>();
-    for (const t of trades) {
-      for (const name of tradeStrategyNames(t)) all.add(name);
-    }
-    for (const s of dbStrategies) {
-      all.add(s.name);
-    }
-    return [...all].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  }, [trades, dbStrategies]);
+  const strategyChoices = useMemo(() => (
+    dbStrategies
+      .filter((s) => s.isActive)
+      .map((s) => s.name)
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+  ), [dbStrategies]);
+
+  const assignableStrategies = useMemo(
+    () => dbStrategies.filter((s) => s.isActive),
+    [dbStrategies],
+  );
 
   useEffect(() => {
     setTradesPage(1);
@@ -435,7 +436,7 @@ export default function JournalClient({ session }: JournalClientProps) {
     try {
       const res = await fetch('/api/strategies');
       const data = await res.json();
-      if (data.success) setDbStrategies(data.strategies.filter((s: { isActive: boolean }) => s.isActive));
+      if (data.success) setDbStrategies(data.strategies);
     } catch { /* silent */ }
   };
 
@@ -1400,10 +1401,10 @@ export default function JournalClient({ session }: JournalClientProps) {
                   <a href="/strategies" target="_blank" rel="noopener noreferrer" className="text-xs text-accent hover:text-accent-hover transition-colors">Manage Strategies →</a>
                 </div>
                 <div className="max-h-48 overflow-y-auto rounded-xl border border-border bg-surface-2 p-2 space-y-0.5">
-                  {dbStrategies.length === 0 && (
-                    <p className="px-2 py-2 text-sm text-text-muted">No strategies yet.</p>
+                  {assignableStrategies.length === 0 && (
+                    <p className="px-2 py-2 text-sm text-text-muted">{dbStrategies.some((s) => !s.isActive) ? 'No active strategies.' : 'No strategies yet.'}</p>
                   )}
-                  {dbStrategies.map(s => (
+                  {assignableStrategies.map(s => (
                     <label key={s.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-3 cursor-pointer text-sm text-text-secondary">
                       <input
                         type="checkbox"
